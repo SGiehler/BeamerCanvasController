@@ -142,7 +142,7 @@ Das System treibt über 4 unabhängige TMC2209-Schrittmotortreiber (im UART-Modu
 ### 4.4 Kollisionsschutz im Fahrbetrieb
 - Tritt während einer normalen Fahrt ein Stall auf:
   - Sofortiger Not-Halt aller 4 Motoren.
-  - Status `homed = false`, Fehlerflag `STALL_COLLISION_DETECTED: Axis X`.
+  - Status `homed = false`, Fehlerflag `STALL_COLLISION_DETECTED: Axis X` (entsprechend der betroffenen Achse `X`, `Y`, `Z` oder `A`).
   - Alarm via MQTT und WebUI. Erneute Fahrt erst nach Re-Homing möglich.
 
 ---
@@ -183,7 +183,7 @@ Das System treibt über 4 unabhängige TMC2209-Schrittmotortreiber (im UART-Modu
   - `<base>/preset/set`: Fährt auf Preset-Namen (z. B. `"16:9"`, `"21:9"`, `"Max"`).
   - `<base>/home`: Startet Homing.
   - `<base>/stop`: Sofortiger Not-Halt (setzt auch Fehlerstatus zurück).
-  - `<base>/command`: Universalkommandos (`home`, `stop`, `open`, `close`, `move:<pos>`, `preset:<name>`, `jog:<axis>:<steps>[:<speed>]`).
+  - `<base>/command`: Universalkommandos (`home`, `stop`, `open`, `close`, `move:<pos>`, `preset:<name>`, `jog:<axis>:<steps>[:<speed>]`, wobei `<axis>` als `X`, `Y`, `Z`, `A` oder `0`–`3` übergeben werden kann).
 - **Rate-Limiting**: Positions-Updates während der Fahrt werden auf 500 ms gedrosselt. Zustands- und Fehleränderungen werden sofort publiziert.
 - **Integrierte Live-Dokumentation**:
   - Im Tab **„MQTT“** der Weboberfläche befindet sich eine vollständige Dokumentations- und Referenztabelle aller Topics.
@@ -207,11 +207,15 @@ Das System treibt über 4 unabhängige TMC2209-Schrittmotortreiber (im UART-Modu
 ## 7. WebUI, Diagnose & Werkbank-Test
 
 - **Frontend**: Schlankes Single-Page-UI in LittleFS mit WebSockets für Live-Telemetrie und REST-Endpoints.
-- **Flackerfreie Benutzeroberfläche & Sticky Floating Toast**:
-  - **Null Layout-Verschiebung (`position: fixed`)**: Feedback-Meldungen (Erfolg/Fehler beim Speichern, Homing, Joggen) schweben als eleganter Pill-Toast am oberen Bildschirmrand. Da der Toast außerhalb des regulären Dokumentenflusses liegt, springt die Seite bei Aktionen um **0 Pixel**.
-  - **Persistentes System-Alert Banner**: Hardware-Fehler (z. B. `DRIVER_INIT_FAILED`) werden in einem dedizierten statischen Banner unter dem Header angezeigt und erzeugen keine Timer-basierten DOM-Flacker-Schleifen.
+- **100% Zero-Layout-Shift Floating Notification & Alert Layer**:
+  - **Keinerlei Verrutschen des Seiteninhalts (`position: fixed`)**: Alle Meldungen – sowohl flüchtige Toasts (Erfolg/Fehler beim Speichern, Homing, Joggen) als auch persistente Systemfehler (z. B. `DRIVER_INIT_FAILED`, `STALL_COLLISION_DETECTED: Axis X`) – schweben als z-index 999999 Overlay über der Seite.
+  - **0 Pixel DOM-Verschiebung**: Da die Benachrichtigungselemente außerhalb des regulären HTML-Layoutflusses liegen, bleibt der gesamte Seiteninhalt (Karten, Schieberegler, Taster, Canvas) beim Ein- und Ausblenden absolut unbeweglich.
+  - **Interaktiver System-Reset**: Der schwebende Fehlerbanner besitzt ein `×`-Schließsymbol; ein Klick darauf (oder auf den Banner) sendet sofort einen Not-Halt / Fehler-Reset (`/api/stop`) an den Controller.
+- **Achsen-Bezeichnung (X, Y, Z, A)**:
+  - Konsistente Beschriftung in der gesamten UI, den REST-APIs und den Logs (`X` = Top-Left, `Y` = Top-Right, `Z` = Bottom-Left, `A` = Bottom-Right).
 - **Einzelachsen-Jogging (`/api/jog`)**:
   - Ermöglicht das schrittweise Fahren einzelner Motoren (Vorwärts / Rückwärts) auch im un-gehomten Zustand.
+  - Akzeptiert Achsenparameter sowohl als Buchstaben (`X`, `Y`, `Z`, `A`) als auch numerisch (`0`–`3`).
   - Essentiell für den Werkbank-Test mit Klebefähnchen zur Drehrichtungsprüfung vor dem mechanischen Einbau.
   - **Gegen-EMK-Schutz**: Mindestgeschwindigkeit ist in Firmware und WebUI auf $\ge 5.0\text{ mm/s}$ (Standard $8.0\text{ mm/s} = 3.200\text{ Hz}$) geklemmt, damit die Treiber beim Joggen stets ausreichende Gegen-EMK für saubere StallGuard-Messung erzeugen.
 - **Presets-Verwaltung**: Hinzufügen, Bearbeiten, Löschen von Presets mit Name und mm-Wert.
