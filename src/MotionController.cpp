@@ -151,7 +151,15 @@ void MotionController::configureDriver(int i) {
     _drivers[i]->iholddelay(10);
     _drivers[i]->microsteps(_steppersCfg[i].microsteps);
     _drivers[i]->en_spreadCycle(false); // StealthChop enabled (required for StallGuard4)
-    _drivers[i]->TCOOLTHRS(0xFFFFF);    // Enable StallGuard across motion range
+    // Dynamic TCOOLTHRS: StallGuard is active ONLY above 4.0 mm/s (TSTEP <= tcoolthrs).
+    // Below 4.0 mm/s and at standstill (TSTEP > tcoolthrs), the TMC2209 automatically disables
+    // StallGuard in hardware, keeping the DIAG pin LOW and preventing false stalls from 0 back-EMF.
+    float stepsPerMm = _stepsPerMm[i];
+    if (stepsPerMm < 1.0f) stepsPerMm = 400.0f;
+    uint32_t minStallSpeedSteps = (uint32_t)(4.0f * stepsPerMm); // 1600 steps/s
+    uint32_t tcoolthrs = (minStallSpeedSteps > 0) ? (12000000UL / minStallSpeedSteps) : 7500UL;
+    _drivers[i]->TCOOLTHRS(tcoolthrs);
+
     _drivers[i]->SGTHRS(_steppersCfg[i].sgThrs);
     _drivers[i]->semin(0);
     _drivers[i]->semax(0);
@@ -508,7 +516,9 @@ void MotionController::executeJog(int axis, int32_t steps, uint32_t speed) {
     float spm = _stepsPerMm[axis];
     if (spm <= 0.001f) spm = 400.0f;
 
-    uint32_t jogSpeed = (speed > 0) ? speed : (uint32_t)roundf(_homingSpeedMmS * spm);
+    // Minimum jog speed clamped to at least 5.0 mm/s (2000 steps/s) so StallGuard has reliable back-EMF
+    uint32_t minJogSpeed = (uint32_t)roundf(5.0f * spm);
+    uint32_t jogSpeed = (speed >= minJogSpeed) ? speed : (uint32_t)roundf(_homingSpeedMmS * spm);
     uint32_t jogAccel = (uint32_t)roundf(_accelerationMmS2 * spm);
     if (jogAccel == 0) jogAccel = 2000;
 

@@ -525,7 +525,7 @@
                     <option value="3">Bottom Right (A)</option>
                 </select>
                 <input type="number" id="jogStepsInput" value="1600" step="100" style="width:100px; background:var(--bg-card-sub); border:1px solid var(--border); color:var(--text-main); border-radius:var(--radius); padding:6px 10px; font-size:0.85rem;" placeholder="Steps">
-                <input type="number" id="jogSpeedInput" value="800" step="100" style="width:100px; background:var(--bg-card-sub); border:1px solid var(--border); color:var(--text-main); border-radius:var(--radius); padding:6px 10px; font-size:0.85rem;" placeholder="Speed Hz">
+                <input type="number" id="jogSpeedInput" value="3200" step="200" style="width:100px; background:var(--bg-card-sub); border:1px solid var(--border); color:var(--text-main); border-radius:var(--radius); padding:6px 10px; font-size:0.85rem;" placeholder="Speed Hz">
                 <button class="btn btn-secondary btn-sm" onclick="triggerCustomJog(-1)">Jog -</button>
                 <button class="btn btn-primary btn-sm" onclick="triggerCustomJog(1)">Jog +</button>
             </div>
@@ -1015,7 +1015,7 @@
         }
 
         // --- Manual Axis Jog Handlers ---
-        function jogAxis(axis, steps, speed = 800) {
+        function jogAxis(axis, steps, speed = 3200) {
             fetch(`/api/jog?axis=${axis}&steps=${steps}&speed=${speed}`)
                 .then(res => res.json())
                 .then(data => {
@@ -1031,7 +1031,7 @@
         function triggerCustomJog(dir) {
             const axis = parseInt(document.getElementById('jogAxisSelect').value);
             const steps = parseInt(document.getElementById('jogStepsInput').value) * dir;
-            const speed = parseInt(document.getElementById('jogSpeedInput').value) || 800;
+            const speed = parseInt(document.getElementById('jogSpeedInput').value) || 3200;
             jogAxis(axis, steps, speed);
         }
 
