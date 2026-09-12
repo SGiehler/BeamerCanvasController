@@ -394,6 +394,11 @@
             </div>
         </header>
 
+        <div id="errorBanner" class="alert-box alert-error" style="display:none; margin-bottom:16px;">
+            <strong>System Alert:</strong> <span id="errorBannerText">DRIVER_INIT_FAILED</span>
+            <div style="font-size:0.75rem; margin-top:4px; opacity:0.85;">Check 12V/24V motor power supply and TMC2209 driver seating.</div>
+        </div>
+
         <div id="alertBox" class="alert-box"></div>
 
         <!-- HERO STATUS CARD -->
@@ -804,11 +809,18 @@
             const badgeState = document.getElementById('badgeState');
             badgeState.textContent = t.state || 'IDLE';
 
+            const errorBanner = document.getElementById('errorBanner');
             if (t.state === 'ERROR') {
                 badgeState.className = 'badge badge-offline';
-                if (t.error) showAlert('ERROR: ' + t.error, true);
+                if (errorBanner) {
+                    document.getElementById('errorBannerText').textContent = t.error || 'System Error';
+                    errorBanner.style.display = 'block';
+                }
             } else {
                 badgeState.className = 'badge badge-state';
+                if (errorBanner) {
+                    errorBanner.style.display = 'none';
+                }
             }
 
             // Sync inputs if not actively dragging
