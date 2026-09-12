@@ -738,6 +738,91 @@
                 <div style="margin-top:16px;">
                     <button class="btn btn-primary" onclick="saveConfiguration()">Save MQTT Settings</button>
                 </div>
+
+                <!-- MQTT DOCUMENTATION TABLE -->
+                <div style="margin-top:24px; padding-top:16px; border-top:1px solid var(--border);">
+                    <div style="font-weight:700; font-size:0.95rem; margin-bottom:6px; color:var(--text-main);">
+                        📡 MQTT Topics &amp; API Reference
+                    </div>
+                    <div style="font-size:0.8rem; color:var(--text-sub); margin-bottom:14px;">
+                        Active Base Topic: <code id="docBaseTopic" style="color:var(--accent); background:var(--bg-main); padding:2px 6px; border-radius:4px;">beamershutter</code>
+                    </div>
+
+                    <div style="font-size:0.85rem; font-weight:600; margin-bottom:6px; color:var(--accent);">
+                        Command &amp; Control (Subscribe):
+                    </div>
+                    <table class="table" style="margin-bottom:16px;">
+                        <thead>
+                            <tr>
+                                <th style="width:35%;">Topic</th>
+                                <th style="width:25%;">Payload / Example</th>
+                                <th>Description</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><code class="doc-topic" data-suffix="/set">beamershutter/set</code></td>
+                                <td><code>45.0</code> / <code>OPEN</code> / <code>CLOSE</code> / <code>STOP</code> / <code>HOME</code></td>
+                                <td>Position in mm or action command</td>
+                            </tr>
+                            <tr>
+                                <td><code class="doc-topic" data-suffix="/preset/set">beamershutter/preset/set</code></td>
+                                <td><code>16:9</code>, <code>21:9</code>, <code>Max</code></td>
+                                <td>Drive directly to a named format preset</td>
+                            </tr>
+                            <tr>
+                                <td><code class="doc-topic" data-suffix="/home">beamershutter/home</code></td>
+                                <td><code>(any payload)</code></td>
+                                <td>Trigger 4-axis synchronized auto-squaring homing</td>
+                            </tr>
+                            <tr>
+                                <td><code class="doc-topic" data-suffix="/stop">beamershutter/stop</code></td>
+                                <td><code>(any payload)</code></td>
+                                <td>Emergency stop all 4 stepper motors immediately</td>
+                            </tr>
+                            <tr>
+                                <td><code class="doc-topic" data-suffix="/command">beamershutter/command</code></td>
+                                <td><code>move:50.0</code>, <code>preset:21:9</code>, <code>jog:3:1600</code></td>
+                                <td>Direct command string (move, preset, jog)</td>
+                            </tr>
+                        </tbody>
+                    </table>
+
+                    <div style="font-size:0.85rem; font-weight:600; margin-bottom:6px; color:var(--success);">
+                        Telemetry &amp; Status (Publish):
+                    </div>
+                    <table class="table" style="margin-bottom:12px;">
+                        <thead>
+                            <tr>
+                                <th style="width:35%;">Topic</th>
+                                <th style="width:25%;">Example Value</th>
+                                <th>Description</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><code class="doc-topic" data-suffix="/status">beamershutter/status</code></td>
+                                <td><code>{"position":45.0,"state":"IDLE",...}</code></td>
+                                <td>Complete state telemetry JSON (retained on change)</td>
+                            </tr>
+                            <tr>
+                                <td><code class="doc-topic" data-suffix="/position">beamershutter/position</code></td>
+                                <td><code>45.0</code></td>
+                                <td>Current masking position in mm (numeric)</td>
+                            </tr>
+                            <tr>
+                                <td><code class="doc-topic" data-suffix="/state">beamershutter/state</code></td>
+                                <td><code>IDLE</code> / <code>MOVING</code> / <code>ERROR</code></td>
+                                <td>State string for simple automations</td>
+                            </tr>
+                            <tr>
+                                <td><code class="doc-topic" data-suffix="/availability">beamershutter/availability</code></td>
+                                <td><code>online</code> / <code>offline</code></td>
+                                <td>LWT (Last Will and Testament) availability</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
             </div>
 
             <!-- TAB: WIFI -->
@@ -1134,6 +1219,7 @@
                 document.getElementById('cfgMqttUser').value = cfg.mqtt.user || '';
                 document.getElementById('cfgMqttPassword').value = cfg.mqtt.password || '';
                 document.getElementById('cfgHaDiscovery').checked = cfg.mqtt.ha_discovery;
+                updateDocTopics(cfg.mqtt.topic || 'beamershutter');
             }
 
             // WiFi
@@ -1143,6 +1229,16 @@
                 document.getElementById('cfgWifiPass').value = cfg.wifi.password || '';
                 document.getElementById('cfgApPass').value = cfg.wifi.ap_password || '12345678';
             }
+        }
+
+        function updateDocTopics(baseTopic) {
+            if (!baseTopic) baseTopic = 'beamershutter';
+            const el = document.getElementById('docBaseTopic');
+            if (el) el.textContent = baseTopic;
+            document.querySelectorAll('.doc-topic').forEach(code => {
+                const suffix = code.getAttribute('data-suffix') || '';
+                code.textContent = baseTopic + suffix;
+            });
         }
 
         function renderPresets(presets) {
@@ -1380,6 +1476,11 @@
             loadConfig();
             setInterval(pollStatus, 1000);
             drawScreenMask(0);
+
+            const mqttTopicInput = document.getElementById('cfgMqttTopic');
+            if (mqttTopicInput) {
+                mqttTopicInput.addEventListener('input', (e) => updateDocTopics(e.target.value));
+            }
         });
     </script>
 </body>
