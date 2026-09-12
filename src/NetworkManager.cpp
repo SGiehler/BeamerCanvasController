@@ -142,6 +142,8 @@ void NetworkManager::setupWebSocket() {
 void NetworkManager::onWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client, AwsEventType type, void *arg, uint8_t *data, size_t len) {
     switch (type) {
         case WS_EVT_CONNECT:
+            client->setCloseClientOnQueueFull(false);
+            _ws.cleanupClients(2);
             Serial.printf("[WS] Client #%u connected from %s\n", client->id(), client->remoteIP().toString().c_str());
             // Immediately send current state to newly connected client
             broadcastTelemetry(motion.getTelemetry());
@@ -200,6 +202,12 @@ void NetworkManager::handleWsMessage(void *arg, uint8_t *data, size_t len, Async
 
 void NetworkManager::broadcastTelemetry(const MotionTelemetry& t) {
     if (_ws.count() == 0) return;
+
+    // Buffer congestion & OOM protection: skip broadcast if socket buffers are full
+    if (!_ws.availableForWriteAll() || ESP.getFreeHeap() < 25000) {
+        _ws.cleanupClients(2);
+        return;
+    }
 
     JsonDocument doc;
     doc["type"] = "telemetry";
@@ -472,7 +480,7 @@ void NetworkManager::setupWebServer() {
 }
 
 void NetworkManager::loop() {
-    _ws.cleanupClients();
+    _ws.cleanupClients(2);
     ElegantOTA.loop();
 
     // Clear double-reset RTC marker after 4 seconds of stable uptime

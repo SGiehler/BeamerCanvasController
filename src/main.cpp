@@ -61,6 +61,21 @@ void setup() {
 }
 
 void loop() {
-    // Core 1 Arduino loop task yields to leave Core 1 for MotionTask
-    vTaskDelay(pdMS_TO_TICKS(1000));
+    // Process serial debug commands (? or newline prints status)
+    if (Serial.available()) {
+        String line = Serial.readStringUntil('\n');
+        line.trim();
+        if (line == "?" || line.equalsIgnoreCase("status") || line.length() == 0) {
+            MotionTelemetry t = motion.getTelemetry();
+            Serial.printf("[STATUS] State: %s | Pos: %.1f mm | Homed: %s | FreeHeap: %u | WS: %u | IP: %s\n",
+                          t.stateString.c_str(), t.currentPosition, t.homed ? "YES" : "NO",
+                          ESP.getFreeHeap(), (unsigned)networkManager.getWsClientCount(), networkManager.getIpAddress().c_str());
+        } else if (line.equalsIgnoreCase("restart")) {
+            ESP.restart();
+        } else if (line.equalsIgnoreCase("stop")) {
+            motion.stop();
+            Serial.println("[SERIAL] Stop triggered");
+        }
+    }
+    vTaskDelay(pdMS_TO_TICKS(100));
 }

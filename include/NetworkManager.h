@@ -19,6 +19,7 @@ public:
     bool isApMode() const { return _isApMode; }
     bool isForcedAp() const { return _forceApMode; }
     String getIpAddress() const;
+    size_t getWsClientCount() const { return _ws.count(); }
     void broadcastTelemetry(const MotionTelemetry& t);
 
 private:

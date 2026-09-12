@@ -59,7 +59,7 @@ void MqttManager::loop() {
     }
 
     if (!_client.connected()) {
-        if (now - _lastReconnectAttempt > 5000) {
+        if (now - _lastReconnectAttempt > 10000) {
             _lastReconnectAttempt = now;
             connect();
         }
@@ -80,6 +80,7 @@ void MqttManager::connect() {
         _client.setClient(_wifiClient);
     }
 
+    _client.setSocketTimeout(2); // 2 second timeout to prevent hanging Core 0 on unreachable brokers
     _client.setServer(cfg.mqttHost.c_str(), cfg.mqttPort);
 
     String clientId = cfg.mqttClientId;

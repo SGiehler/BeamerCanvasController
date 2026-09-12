@@ -952,10 +952,71 @@
             { min: 999, max: 0 }
         ];
 
-        // --- WebSocket Connection ---
+        // --- Safe API Fetch with timeout (prevents hanging requests) ---
+        async function apiFetch(url, options = {}, timeoutMs = 3500) {
+            const controller = new AbortController();
+            const id = setTimeout(() => controller.abort(), timeoutMs);
+            try {
+                const response = await fetch(url, { ...options, signal: controller.signal });
+                clearTimeout(id);
+                return response;
+            } catch (err) {
+                clearTimeout(id);
+                throw err;
+            }
+        }
+
+        // --- WebSocket Connection & Automatic HTTP Polling Fallback ---
+        let pollTimer = null;
+        let isPolling = false;
+
+        function startPolling() {
+            if (pollTimer) return;
+            pollTimer = setInterval(pollStatus, 1500);
+            pollStatus();
+        }
+
+        function stopPolling() {
+            if (pollTimer) {
+                clearInterval(pollTimer);
+                pollTimer = null;
+            }
+        }
+
+        async function pollStatus() {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                stopPolling();
+                return;
+            }
+            if (isPolling) return; // Prevent concurrent overlapping requests
+            isPolling = true;
+            try {
+                const res = await apiFetch('/api/status', {}, 2000);
+                const data = await res.json();
+                if (data.firmware_version) {
+                    const fw = document.getElementById('fwVer');
+                    if (fw) fw.textContent = data.firmware_version;
+                }
+                updateTelemetry(data);
+                const badge = document.getElementById('badgeConn');
+                if (badge && (!ws || ws.readyState !== WebSocket.OPEN)) {
+                    badge.className = 'badge badge-online';
+                    badge.textContent = 'Live (HTTP)';
+                }
+            } catch (err) {
+                const badge = document.getElementById('badgeConn');
+                if (badge && (!ws || ws.readyState !== WebSocket.OPEN)) {
+                    badge.className = 'badge badge-offline';
+                    badge.textContent = 'Offline';
+                }
+            } finally {
+                isPolling = false;
+            }
+        }
+
         function initWebSocket() {
             if (ws) {
-                ws.close();
+                try { ws.close(); } catch(e) {}
             }
             const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
             const wsUrl = `${protocol}//${location.host}/ws`;
@@ -963,19 +1024,21 @@
             ws = new WebSocket(wsUrl);
 
             ws.onopen = () => {
+                stopPolling();
                 document.getElementById('badgeConn').className = 'badge badge-online';
                 document.getElementById('badgeConn').textContent = 'Live (WS)';
                 clearTimeout(wsReconnectTimer);
             };
 
             ws.onclose = () => {
-                document.getElementById('badgeConn').className = 'badge badge-offline';
-                document.getElementById('badgeConn').textContent = 'Polling';
+                startPolling();
+                clearTimeout(wsReconnectTimer);
                 wsReconnectTimer = setTimeout(initWebSocket, 3000);
             };
 
             ws.onerror = () => {
-                ws.close();
+                startPolling();
+                try { ws.close(); } catch(e) {}
             };
 
             ws.onmessage = (event) => {
@@ -1203,14 +1266,14 @@
 
         // --- Controls Handlers ---
         function triggerHome() {
-            fetch('/api/home', { method: 'POST' })
+            apiFetch('/api/home', { method: 'POST' })
                 .then(res => res.json())
                 .then(data => showAlert(data.message || 'Homing initiated'))
                 .catch(err => showAlert('Homing request failed', true));
         }
 
         function triggerStop() {
-            fetch('/api/stop', { method: 'POST' })
+            apiFetch('/api/stop', { method: 'POST' })
                 .then(res => res.json())
                 .then(data => showAlert(data.message || 'Stop requested'))
                 .catch(err => showAlert('Stop request failed', true));
@@ -1226,7 +1289,7 @@
 
         function triggerMove() {
             const pos = parseFloat(document.getElementById('posInput').value);
-            fetch('/api/move', {
+            apiFetch('/api/move', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                 body: `pos=${encodeURIComponent(pos)}`
@@ -1237,7 +1300,7 @@
         }
 
         function moveToPreset(name) {
-            fetch('/api/move', {
+            apiFetch('/api/move', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                 body: `preset=${encodeURIComponent(name)}`
@@ -1249,16 +1312,18 @@
 
         // --- Manual Axis Jog Handlers ---
         function jogAxis(axis, steps, speed = 3200) {
-            fetch(`/api/jog?axis=${axis}&steps=${steps}&speed=${speed}`)
+            const axisNames = ['X', 'Y', 'Z', 'A'];
+            const axisName = axisNames[axis] || axis;
+            apiFetch(`/api/jog?axis=${axis}&steps=${steps}&speed=${speed}`)
                 .then(res => res.json())
                 .then(data => {
                     if (data.status === 'ok') {
-                        showAlert(`Jogging Axis ${axis} (${steps > 0 ? '+' : ''}${steps} steps)...`);
+                        showAlert(`Jogging Axis ${axisName} (${steps > 0 ? '+' : ''}${steps} steps)...`);
                     } else {
                         showAlert(`Jog failed: ${data.message}`, true);
                     }
                 })
-                .catch(err => showAlert('Jog request failed', true));
+                .catch(err => showAlert('Jog request failed or timed out', true));
         }
 
         function triggerCustomJog(dir) {
@@ -1270,7 +1335,7 @@
 
         // --- Presets & Config Load/Save ---
         function loadConfig() {
-            fetch('/api/config')
+            apiFetch('/api/config')
                 .then(res => res.json())
                 .then(cfg => {
                     activeConfig = cfg;
@@ -1410,7 +1475,7 @@
                 return;
             }
 
-            fetch('/api/presets', {
+            apiFetch('/api/presets', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                 body: `name=${encodeURIComponent(name)}&pos=${encodeURIComponent(pos)}`
@@ -1428,7 +1493,7 @@
         function deletePreset(name) {
             if (!confirm(`Delete preset '${name}'?`)) return;
 
-            fetch('/api/presets/delete', {
+            apiFetch('/api/presets/delete', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                 body: `name=${encodeURIComponent(name)}`
@@ -1448,11 +1513,11 @@
             const homeSpd = parseFloat(document.getElementById('cfgHomeSpeed').value);
             const maxSpd = parseFloat(document.getElementById('cfgMaxSpeed').value);
             if (isNaN(homeSpd) || homeSpd < 5.0) {
-                showAlert('Homing Speed must be at least 5.0 mm/s for reliable TMC2209 StallGuard4!', 'danger');
+                showAlert('Homing Speed must be at least 5.0 mm/s for reliable TMC2209 StallGuard4!', true);
                 return;
             }
             if (isNaN(maxSpd) || maxSpd < 5.0) {
-                showAlert('Max Speed must be at least 5.0 mm/s!', 'danger');
+                showAlert('Max Speed must be at least 5.0 mm/s!', true);
                 return;
             }
             activeConfig.mechanics.max_travel = parseFloat(document.getElementById('cfgMaxTravel').value);
@@ -1487,7 +1552,7 @@
             activeConfig.wifi.password = document.getElementById('cfgWifiPass').value;
             activeConfig.wifi.ap_password = document.getElementById('cfgApPass').value;
 
-            fetch('/api/config', {
+            apiFetch('/api/config', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(activeConfig)
@@ -1507,7 +1572,7 @@
             reader.onload = (e) => {
                 try {
                     const parsed = JSON.parse(e.target.result);
-                    fetch('/api/config/import', {
+                    apiFetch('/api/config/import', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify(parsed)
@@ -1527,14 +1592,14 @@
 
         function restartDevice() {
             if (!confirm('Restart controller?')) return;
-            fetch('/api/restart', { method: 'POST' })
+            apiFetch('/api/restart', { method: 'POST' })
                 .then(() => showAlert('Restarting device...'))
                 .catch(() => showAlert('Restarting...'));
         }
 
         function factoryReset() {
             if (!confirm('WARNING: Perform Factory Reset? All configurations will be lost!')) return;
-            fetch('/api/factory_reset', { method: 'POST' })
+            apiFetch('/api/factory_reset', { method: 'POST' })
                 .then(() => showAlert('Factory reset complete. Rebooting...'))
                 .catch(() => showAlert('Rebooting...'));
         }
@@ -1549,23 +1614,10 @@
             evt.currentTarget.className = 'tab-btn active';
         }
 
-        // --- HTTP Polling Fallback ---
-        function pollStatus() {
-            if (ws && ws.readyState === WebSocket.OPEN) return;
-            fetch('/api/status')
-                .then(res => res.json())
-                .then(data => {
-                    document.getElementById('fwVer').textContent = data.firmware_version || 'v2.0.0';
-                    updateTelemetry(data);
-                })
-                .catch(() => {});
-        }
-
         // Init on page load
         window.addEventListener('DOMContentLoaded', () => {
             initWebSocket();
             loadConfig();
-            setInterval(pollStatus, 1000);
             drawScreenMask(0);
 
             const mqttTopicInput = document.getElementById('cfgMqttTopic');
