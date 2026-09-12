@@ -72,6 +72,14 @@ void MqttManager::loop() {
 void MqttManager::connect() {
     DeviceConfig& cfg = _cachedConfig;
 
+    bool useTls = cfg.mqttUseTls || (cfg.mqttPort == 8883);
+    if (useTls) {
+        _wifiClientSecure.setInsecure(); // Support self-signed / local broker certs without hardcoded expiration
+        _client.setClient(_wifiClientSecure);
+    } else {
+        _client.setClient(_wifiClient);
+    }
+
     _client.setServer(cfg.mqttHost.c_str(), cfg.mqttPort);
 
     String clientId = cfg.mqttClientId;
@@ -81,8 +89,8 @@ void MqttManager::connect() {
 
     String availTopic = cfg.mqttTopic + "/availability";
 
-    Serial.printf("[MqttManager] Connecting to broker %s:%d as %s...\n",
-                  cfg.mqttHost.c_str(), cfg.mqttPort, clientId.c_str());
+    Serial.printf("[MqttManager] Connecting to broker %s:%d (TLS: %s) as %s...\n",
+                  cfg.mqttHost.c_str(), cfg.mqttPort, useTls ? "YES" : "NO", clientId.c_str());
 
     bool success = false;
     if (cfg.mqttUser.length() > 0) {

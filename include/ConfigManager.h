@@ -26,6 +26,7 @@ struct DeviceConfig {
 
     // MQTT
     bool mqttEnabled;
+    bool mqttUseTls;
     String mqttHost;
     uint16_t mqttPort;
     String mqttUser;

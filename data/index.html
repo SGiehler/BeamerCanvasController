@@ -728,6 +728,10 @@
                     <span>Enable MQTT Client</span>
                 </label>
                 <label class="switch-row">
+                    <input type="checkbox" id="cfgMqttTls">
+                    <span>Enable TLS / MQTTS (Secure Sockets, Port 8883)</span>
+                </label>
+                <label class="switch-row">
                     <input type="checkbox" id="cfgHaDiscovery">
                     <span>Publish Home Assistant Auto-Discovery entities</span>
                 </label>
@@ -1122,6 +1126,7 @@
             // MQTT
             if (cfg.mqtt) {
                 document.getElementById('cfgMqttEnabled').checked = cfg.mqtt.enabled;
+                document.getElementById('cfgMqttTls').checked = cfg.mqtt.use_tls || (cfg.mqtt.port === 8883);
                 document.getElementById('cfgMqttHost').value = cfg.mqtt.host || '';
                 document.getElementById('cfgMqttPort').value = cfg.mqtt.port || 1883;
                 document.getElementById('cfgMqttClientId').value = cfg.mqtt.client_id || '';
@@ -1280,6 +1285,7 @@
 
             // Collect MQTT
             activeConfig.mqtt.enabled = document.getElementById('cfgMqttEnabled').checked;
+            activeConfig.mqtt.use_tls = document.getElementById('cfgMqttTls').checked;
             activeConfig.mqtt.host = document.getElementById('cfgMqttHost').value;
             activeConfig.mqtt.port = parseInt(document.getElementById('cfgMqttPort').value);
             activeConfig.mqtt.client_id = document.getElementById('cfgMqttClientId').value;

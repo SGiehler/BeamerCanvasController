@@ -3,6 +3,7 @@
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <PubSubClient.h>
 #include "ConfigManager.h"
 #include "Commands.h"
@@ -24,6 +25,7 @@ private:
     void onMessage(char* topic, byte* payload, unsigned int length);
 
     WiFiClient _wifiClient;
+    WiFiClientSecure _wifiClientSecure;
     PubSubClient _client;
     QueueHandle_t _commandQueue;
 

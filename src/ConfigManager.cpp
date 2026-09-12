@@ -15,6 +15,7 @@ void ConfigManager::setDefaults() {
     _config.apPassword = "12345678";
 
     _config.mqttEnabled = false;
+    _config.mqttUseTls = false;
     _config.mqttHost = "";
     _config.mqttPort = 1883;
     _config.mqttUser = "";
@@ -58,6 +59,7 @@ void ConfigManager::load() {
             _config.apPassword = prefs.getString("apPass", _config.apPassword);
 
             _config.mqttEnabled = prefs.getBool("mqttEn", _config.mqttEnabled);
+            _config.mqttUseTls = prefs.getBool("mqttTls", _config.mqttUseTls);
             _config.mqttHost = prefs.getString("mqttHost", _config.mqttHost);
             _config.mqttPort = prefs.getUShort("mqttPort", _config.mqttPort);
             _config.mqttUser = prefs.getString("mqttUser", _config.mqttUser);
@@ -120,6 +122,7 @@ void ConfigManager::save() {
             prefs.putString("apPass", _config.apPassword);
 
             prefs.putBool("mqttEn", _config.mqttEnabled);
+            prefs.putBool("mqttTls", _config.mqttUseTls);
             prefs.putString("mqttHost", _config.mqttHost);
             prefs.putUShort("mqttPort", _config.mqttPort);
             prefs.putString("mqttUser", _config.mqttUser);
@@ -220,6 +223,7 @@ String ConfigManager::exportJson() {
 
     JsonObject mqtt = doc["mqtt"].to<JsonObject>();
     mqtt["enabled"] = c.mqttEnabled;
+    mqtt["use_tls"] = c.mqttUseTls;
     mqtt["host"] = c.mqttHost;
     mqtt["port"] = c.mqttPort;
     mqtt["user"] = c.mqttUser;
@@ -281,6 +285,7 @@ bool ConfigManager::importJson(const String& jsonString, String& errorOut) {
     if (doc["mqtt"].is<JsonObject>()) {
         JsonObject mqtt = doc["mqtt"].as<JsonObject>();
         if (!mqtt["enabled"].isNull()) c.mqttEnabled = mqtt["enabled"].as<bool>();
+        if (!mqtt["use_tls"].isNull()) c.mqttUseTls = mqtt["use_tls"].as<bool>();
         if (!mqtt["host"].isNull()) c.mqttHost = mqtt["host"].as<String>();
         if (!mqtt["port"].isNull()) c.mqttPort = mqtt["port"].as<uint16_t>();
         if (!mqtt["user"].isNull()) c.mqttUser = mqtt["user"].as<String>();
