@@ -605,20 +605,20 @@
                         <input type="number" id="cfgMaxTravel" step="1.0">
                     </div>
                     <div class="form-group">
-                        <label>Max Speed (mm/s)</label>
-                        <input type="number" id="cfgMaxSpeed" step="0.5">
+                        <label>Max Speed (mm/s) <small style="color:var(--text-sub)">(Normal travel)</small></label>
+                        <input type="number" id="cfgMaxSpeed" min="5.0" max="30.0" step="0.5">
                     </div>
                     <div class="form-group">
                         <label>Acceleration (mm/s&sup2;)</label>
-                        <input type="number" id="cfgAccel" step="0.5">
+                        <input type="number" id="cfgAccel" min="1.0" max="50.0" step="0.5">
                     </div>
                     <div class="form-group">
-                        <label>Homing Speed (mm/s)</label>
-                        <input type="number" id="cfgHomeSpeed" step="0.5">
+                        <label>Homing Speed (mm/s) <small style="color:var(--accent); font-weight:600;">(Min 5.0 for StallGuard)</small></label>
+                        <input type="number" id="cfgHomeSpeed" min="5.0" max="25.0" step="0.5">
                     </div>
                     <div class="form-group">
                         <label>Homing Backoff (mm)</label>
-                        <input type="number" id="cfgHomeBackoff" step="0.5">
+                        <input type="number" id="cfgHomeBackoff" min="1.0" max="20.0" step="0.5">
                     </div>
                 </div>
                 <label class="switch-row">
@@ -1188,10 +1188,20 @@
             if (!activeConfig) return;
 
             // Collect mechanics
+            const homeSpd = parseFloat(document.getElementById('cfgHomeSpeed').value);
+            const maxSpd = parseFloat(document.getElementById('cfgMaxSpeed').value);
+            if (isNaN(homeSpd) || homeSpd < 5.0) {
+                showAlert('Homing Speed must be at least 5.0 mm/s for reliable TMC2209 StallGuard4!', 'danger');
+                return;
+            }
+            if (isNaN(maxSpd) || maxSpd < 5.0) {
+                showAlert('Max Speed must be at least 5.0 mm/s!', 'danger');
+                return;
+            }
             activeConfig.mechanics.max_travel = parseFloat(document.getElementById('cfgMaxTravel').value);
-            activeConfig.mechanics.max_speed = parseFloat(document.getElementById('cfgMaxSpeed').value);
+            activeConfig.mechanics.max_speed = maxSpd;
             activeConfig.mechanics.accel = parseFloat(document.getElementById('cfgAccel').value);
-            activeConfig.mechanics.homing_speed = parseFloat(document.getElementById('cfgHomeSpeed').value);
+            activeConfig.mechanics.homing_speed = homeSpd;
             activeConfig.mechanics.homing_backoff = parseFloat(document.getElementById('cfgHomeBackoff').value);
             activeConfig.mechanics.disable_on_standstill = document.getElementById('cfgDisableStandstill').checked;
 

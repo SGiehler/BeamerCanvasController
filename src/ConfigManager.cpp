@@ -191,8 +191,17 @@ DeviceConfig ConfigManager::getConfig() {
 }
 
 void ConfigManager::setConfig(const DeviceConfig& newConfig) {
+    DeviceConfig validated = newConfig;
+    validated.homingSpeedMmS = constrain(validated.homingSpeedMmS, 5.0f, 25.0f);
+    validated.maxSpeedMmS = constrain(validated.maxSpeedMmS, 5.0f, 30.0f);
+    validated.accelerationMmS2 = constrain(validated.accelerationMmS2, 1.0f, 50.0f);
+    validated.homingBackoffMm = constrain(validated.homingBackoffMm, 1.0f, 20.0f);
+    validated.maxTravelMm = constrain(validated.maxTravelMm, 10.0f, 1000.0f);
+    for (int i = 0; i < 4; i++) {
+        validated.steppers[i].current = constrain(validated.steppers[i].current, (uint16_t)100, (uint16_t)1500);
+    }
     if (xSemaphoreTake(_mutex, portMAX_DELAY) == pdTRUE) {
-        _config = newConfig;
+        _config = validated;
         xSemaphoreGive(_mutex);
     }
     save();
@@ -283,11 +292,11 @@ bool ConfigManager::importJson(const String& jsonString, String& errorOut) {
 
     if (doc["mechanics"].is<JsonObject>()) {
         JsonObject mechanics = doc["mechanics"].as<JsonObject>();
-        if (!mechanics["max_travel"].isNull()) c.maxTravelMm = mechanics["max_travel"].as<float>();
-        if (!mechanics["max_speed"].isNull()) c.maxSpeedMmS = mechanics["max_speed"].as<float>();
-        if (!mechanics["accel"].isNull()) c.accelerationMmS2 = mechanics["accel"].as<float>();
-        if (!mechanics["homing_speed"].isNull()) c.homingSpeedMmS = mechanics["homing_speed"].as<float>();
-        if (!mechanics["homing_backoff"].isNull()) c.homingBackoffMm = mechanics["homing_backoff"].as<float>();
+        if (!mechanics["max_travel"].isNull()) c.maxTravelMm = constrain(mechanics["max_travel"].as<float>(), 10.0f, 1000.0f);
+        if (!mechanics["max_speed"].isNull()) c.maxSpeedMmS = constrain(mechanics["max_speed"].as<float>(), 5.0f, 30.0f);
+        if (!mechanics["accel"].isNull()) c.accelerationMmS2 = constrain(mechanics["accel"].as<float>(), 1.0f, 50.0f);
+        if (!mechanics["homing_speed"].isNull()) c.homingSpeedMmS = constrain(mechanics["homing_speed"].as<float>(), 5.0f, 25.0f);
+        if (!mechanics["homing_backoff"].isNull()) c.homingBackoffMm = constrain(mechanics["homing_backoff"].as<float>(), 1.0f, 20.0f);
         if (!mechanics["disable_on_standstill"].isNull()) c.disableOnStandstill = mechanics["disable_on_standstill"].as<bool>();
     }
 
