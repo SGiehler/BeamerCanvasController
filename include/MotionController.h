@@ -74,6 +74,7 @@ public:
     void moveToPreset(const String& presetName);
     void stop();
     void reloadConfig();
+    bool jogAxis(int axis, int32_t steps, uint32_t speed = 0);
 
     // Telemetry & Status (Thread-Safe)
     MotionTelemetry getTelemetry();
@@ -107,6 +108,12 @@ private:
     void startMoveRoutine(float targetMm);
     void processMovement();
 
+    // Jog routine (single-axis bench testing)
+    void executeJog(int axis, int32_t steps, uint32_t speed);
+
+    // Cached motion configuration
+    void updateCachedConfig(const DeviceConfig& cfg);
+
     // FastAccelStepper engine & objects
     FastAccelStepperEngine _engine;
     FastAccelStepper* _steppers[4];
@@ -135,6 +142,19 @@ private:
     static const unsigned long HOMING_STALL_MASK_MS = 250;
     static const unsigned long MOVE_STALL_MASK_MS = 250;
     unsigned long _homingTimeoutMs;
+
+    // Cached motion parameters (primitive members, zero heap churn)
+    float _homingSpeedMmS;
+    float _accelerationMmS2;
+    float _maxSpeedMmS;
+    float _homingBackoffMm;
+    float _maxTravelMm;
+    bool _disableOnStandstill;
+    float _stepsPerMm[4];
+
+    // Multi-sample digital debounce for input-only GPI pins (34, 35, 36, 39)
+    static const uint8_t DIAG_DEBOUNCE_CYCLES = 3;
+    uint8_t _diagFilterCount[4];
 };
 
 extern MotionController motion;

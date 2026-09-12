@@ -22,7 +22,16 @@ MotionController::MotionController() {
         _axisStalled[i] = false;
         _cachedSg[i] = 0;
         _cachedDiag[i] = false;
+        _stepsPerMm[i] = 400.0f;
+        _diagFilterCount[i] = 0;
     }
+
+    _homingSpeedMmS = 9.0f;
+    _accelerationMmS2 = 6.0f;
+    _maxSpeedMmS = 12.0f;
+    _homingBackoffMm = 3.0f;
+    _maxTravelMm = 180.0f;
+    _disableOnStandstill = true;
 
     _phaseStartTime = 0;
     _lastTelemetryUpdate = 0;
@@ -50,6 +59,18 @@ void MotionController::begin(QueueHandle_t cmdQueue) {
     Serial.println("[MotionController] Initialized and task pinned to Core 1");
 }
 
+void MotionController::updateCachedConfig(const DeviceConfig& cfg) {
+    _homingSpeedMmS = cfg.homingSpeedMmS;
+    _accelerationMmS2 = cfg.accelerationMmS2;
+    _maxSpeedMmS = cfg.maxSpeedMmS;
+    _homingBackoffMm = cfg.homingBackoffMm;
+    _maxTravelMm = cfg.maxTravelMm;
+    _disableOnStandstill = cfg.disableOnStandstill;
+    for (int i = 0; i < 4; i++) {
+        _stepsPerMm[i] = 25.0f * (float)cfg.steppers[i].microsteps;
+    }
+}
+
 void MotionController::setupHardware() {
     // Shared Enable Pin (Active LOW)
     pinMode(PIN_ENABLE, OUTPUT);
@@ -64,7 +85,9 @@ void MotionController::setupHardware() {
     _engine.init(1);
 
     DeviceConfig cfg = configManager.getConfig();
+    updateCachedConfig(cfg);
 
+    bool allDriversOk = true;
     for (int i = 0; i < 4; i++) {
         // Setup Stepper
         _steppers[i] = _engine.stepperConnectToPin(_axes[i].stepPin);
@@ -94,7 +117,20 @@ void MotionController::setupHardware() {
                 delay(30);
             }
         }
+        if (!driverOk) {
+            allDriversOk = false;
+            Serial.printf("[MotionController] ERROR: Driver %d failed initialization (version != 0x21)!\n", i);
+        }
         delay(20);
+    }
+
+    if (!allDriversOk) {
+        if (xSemaphoreTake(_telemetryMutex, portMAX_DELAY) == pdTRUE) {
+            _state = STATE_ERROR;
+            _errorString = "DRIVER_INIT_FAILED";
+            xSemaphoreGive(_telemetryMutex);
+        }
+        Serial.println("[MotionController] FATAL: One or more TMC2209 drivers failed init. State set to STATE_ERROR.");
     }
 
     Serial.println("[MotionController] Hardware setup complete");
@@ -130,16 +166,13 @@ void MotionController::enableDrivers(bool enable) {
 }
 
 int32_t MotionController::mmToSteps(float mm, int axisIndex) {
-    DeviceConfig cfg = configManager.getConfig();
-    float stepsPerMm = 25.0f * (float)cfg.steppers[axisIndex].microsteps;
-    return (int32_t)roundf(mm * stepsPerMm);
+    if (axisIndex < 0 || axisIndex > 3) return 0;
+    return (int32_t)roundf(mm * _stepsPerMm[axisIndex]);
 }
 
 float MotionController::stepsToMm(int32_t steps, int axisIndex) {
-    DeviceConfig cfg = configManager.getConfig();
-    float stepsPerMm = 25.0f * (float)cfg.steppers[axisIndex].microsteps;
-    if (stepsPerMm <= 0.001f) return 0.0f;
-    return (float)steps / stepsPerMm;
+    if (axisIndex < 0 || axisIndex > 3 || _stepsPerMm[axisIndex] <= 0.001f) return 0.0f;
+    return (float)steps / _stepsPerMm[axisIndex];
 }
 
 void MotionController::motionTask(void* parameter) {
@@ -169,6 +202,9 @@ void MotionController::runMotionLoop() {
                 case CMD_RELOAD_CONFIG:
                     reloadConfig();
                     break;
+                case CMD_JOG:
+                    executeJog(cmd.axisIndex, cmd.steps, cmd.speed);
+                    break;
                 default:
                     break;
             }
@@ -197,16 +233,19 @@ void MotionController::runMotionLoop() {
             _lastTelemetryUpdate = now;
             for (int i = 0; i < 4; i++) {
                 _cachedDiag[i] = (digitalRead(_axes[i].diagPin) == HIGH);
-                if (_state == STATE_MOVING) {
+                // Read SG_RESULT only in STATE_IDLE! Never during motion.
+                if (_state == STATE_IDLE && _drivers[i]) {
                     _cachedSg[i] = _drivers[i]->SG_RESULT();
-                } else if (_state == STATE_IDLE) {
+                } else {
                     _cachedSg[i] = 0;
                 }
             }
 
-            if (_state == STATE_MOVING && _steppers[0]) {
+            if (_steppers[0]) {
                 if (xSemaphoreTake(_telemetryMutex, 0) == pdTRUE) {
-                    _currentPositionMm = stepsToMm(_steppers[0]->getCurrentPosition(), 0);
+                    if (_homed) {
+                        _currentPositionMm = stepsToMm(_steppers[0]->getCurrentPosition(), 0);
+                    }
                     xSemaphoreGive(_telemetryMutex);
                 }
             }
@@ -229,9 +268,11 @@ void MotionController::startHoming() {
 }
 
 void MotionController::startHomingRoutine() {
+    if (_state == STATE_ERROR && _errorString == "DRIVER_INIT_FAILED") {
+        Serial.println("[Homing] Rejected: TMC2209 driver initialization failed!");
+        return;
+    }
     Serial.println("[Homing] Starting multi-axis auto-squaring homing sequence...");
-
-    DeviceConfig cfg = configManager.getConfig();
 
     if (xSemaphoreTake(_telemetryMutex, portMAX_DELAY) == pdTRUE) {
         _homed = false;
@@ -246,17 +287,18 @@ void MotionController::startHomingRoutine() {
     for (int i = 0; i < 4; i++) {
         configureDriver(i);
         _axisStalled[i] = false;
+        _diagFilterCount[i] = 0;
     }
 
     // Calculate homing distance (overshoot max travel to ensure hitting mechanical stops)
-    float homingDistanceMm = cfg.maxTravelMm + 100.0f;
-    _homingTimeoutMs = (unsigned long)((homingDistanceMm / cfg.homingSpeedMmS) * 1500.0f) + 5000;
+    float homingDistanceMm = _maxTravelMm + 100.0f;
+    _homingTimeoutMs = (unsigned long)((homingDistanceMm / _homingSpeedMmS) * 1500.0f) + 5000;
 
     for (int i = 0; i < 4; i++) {
         if (!_steppers[i]) continue;
-        float stepsPerMm = 25.0f * (float)cfg.steppers[i].microsteps;
-        uint32_t speedSteps = (uint32_t)roundf(cfg.homingSpeedMmS * stepsPerMm);
-        uint32_t accelSteps = (uint32_t)roundf(cfg.accelerationMmS2 * stepsPerMm);
+        float stepsPerMm = _stepsPerMm[i];
+        uint32_t speedSteps = (uint32_t)roundf(_homingSpeedMmS * stepsPerMm);
+        uint32_t accelSteps = (uint32_t)roundf(_accelerationMmS2 * stepsPerMm);
 
         _steppers[i]->setSpeedInHz(speedSteps);
         _steppers[i]->setAcceleration(accelSteps);
@@ -272,7 +314,6 @@ void MotionController::startHomingRoutine() {
 
 void MotionController::processHomingTravel() {
     unsigned long now = millis();
-    DeviceConfig cfg = configManager.getConfig();
 
     // Check dynamic timeout
     if (now - _phaseStartTime > _homingTimeoutMs) {
@@ -289,18 +330,21 @@ void MotionController::processHomingTravel() {
     // Mask DIAG readings during the initial acceleration ramp
     bool isMasked = (now - _phaseStartTime < HOMING_STALL_MASK_MS);
 
-    // High frequency DIAG poll for each un-stalled axis with noise debounce
+    // High frequency DIAG poll for each un-stalled axis with multi-sample digital debounce
     for (int i = 0; i < 4; i++) {
         if (_axisStalled[i] || !_steppers[i]) continue;
 
         if (!isMasked && digitalRead(_axes[i].diagPin) == HIGH) {
-            delayMicroseconds(50);
-            if (digitalRead(_axes[i].diagPin) == HIGH) {
+            _diagFilterCount[i]++;
+            if (_diagFilterCount[i] >= DIAG_DEBOUNCE_CYCLES) {
                 // Immediate microstep stop for this specific axis
                 _steppers[i]->forceStopAndNewPosition(0);
                 _axisStalled[i] = true;
-                Serial.printf("[Homing] Axis %d reached mechanical stop (DIAG HIGH), latched stalled.\n", i);
+                Serial.printf("[Homing] Axis %d reached mechanical stop (DIAG HIGH for %d ms), latched stalled.\n",
+                              i, DIAG_DEBOUNCE_CYCLES);
             }
+        } else {
+            _diagFilterCount[i] = 0;
         }
     }
 
@@ -345,14 +389,14 @@ void MotionController::processHomingTravel() {
         // Move all 4 axes forward by homingBackoffMm simultaneously
         for (int i = 0; i < 4; i++) {
             if (!_steppers[i]) continue;
-            float stepsPerMm = 25.0f * (float)cfg.steppers[i].microsteps;
-            uint32_t speedSteps = (uint32_t)roundf(cfg.homingSpeedMmS * stepsPerMm);
-            uint32_t accelSteps = (uint32_t)roundf(cfg.accelerationMmS2 * stepsPerMm);
+            float stepsPerMm = _stepsPerMm[i];
+            uint32_t speedSteps = (uint32_t)roundf(_homingSpeedMmS * stepsPerMm);
+            uint32_t accelSteps = (uint32_t)roundf(_accelerationMmS2 * stepsPerMm);
 
             _steppers[i]->setSpeedInHz(speedSteps);
             _steppers[i]->setAcceleration(accelSteps);
 
-            int32_t backoffSteps = (int32_t)roundf(cfg.homingBackoffMm * stepsPerMm);
+            int32_t backoffSteps = (int32_t)roundf(_homingBackoffMm * stepsPerMm);
             _steppers[i]->moveTo(backoffSteps);
         }
 
@@ -377,8 +421,6 @@ void MotionController::processHomingBackoff() {
     }
 
     if (allDone) {
-        DeviceConfig cfg = configManager.getConfig();
-
         // Zero all axes at the backed-off position
         for (int i = 0; i < 4; i++) {
             if (_steppers[i]) {
@@ -386,7 +428,7 @@ void MotionController::processHomingBackoff() {
             }
         }
 
-        // Find matching preset at 0.0mm if defined
+        // Find matching preset at 0.0mm if defined (safe to query presets once upon backoff completion)
         auto presets = configManager.getPresets();
         String matchedPreset = "";
         for (const auto& p : presets) {
@@ -406,7 +448,7 @@ void MotionController::processHomingBackoff() {
             xSemaphoreGive(_telemetryMutex);
         }
 
-        if (cfg.disableOnStandstill) {
+        if (_disableOnStandstill) {
             enableDrivers(false);
         }
 
@@ -417,6 +459,63 @@ void MotionController::processHomingBackoff() {
 // ---------------------------------------------------------------------------
 // Normal Movement & Collision Protection
 // ---------------------------------------------------------------------------
+
+bool MotionController::jogAxis(int axis, int32_t steps, uint32_t speed) {
+    if (axis < 0 || axis > 3) return false;
+    MotionCommand cmd;
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.type = CMD_JOG;
+    cmd.axisIndex = axis;
+    cmd.steps = steps;
+    cmd.speed = speed;
+    if (_commandQueue) {
+        return (xQueueSend(_commandQueue, &cmd, 0) == pdTRUE);
+    }
+    return false;
+}
+
+void MotionController::executeJog(int axis, int32_t steps, uint32_t speed) {
+    if (axis < 0 || axis > 3 || !_steppers[axis]) {
+        Serial.printf("[MotionController] Jog rejected: Invalid axis %d\n", axis);
+        return;
+    }
+    if (_state == STATE_ERROR && _errorString == "DRIVER_INIT_FAILED") {
+        Serial.println("[MotionController] Jog rejected: TMC2209 driver initialization failed!");
+        return;
+    }
+    if (_state != STATE_IDLE && _state != STATE_ERROR) {
+        Serial.println("[MotionController] Jog rejected: Controller is busy!");
+        return;
+    }
+
+    enableDrivers(true);
+
+    float spm = _stepsPerMm[axis];
+    if (spm <= 0.001f) spm = 400.0f;
+
+    uint32_t jogSpeed = (speed > 0) ? speed : (uint32_t)roundf(_homingSpeedMmS * spm);
+    uint32_t jogAccel = (uint32_t)roundf(_accelerationMmS2 * spm);
+    if (jogAccel == 0) jogAccel = 2000;
+
+    _steppers[axis]->setSpeedInHz(jogSpeed);
+    _steppers[axis]->setAcceleration(jogAccel);
+
+    for (int i = 0; i < 4; i++) {
+        _diagFilterCount[i] = 0;
+    }
+
+    if (xSemaphoreTake(_telemetryMutex, portMAX_DELAY) == pdTRUE) {
+        _homed = false; // Individual axis jog invalidates synchronized homing calibration
+        _activePreset = "";
+        _errorString = "";
+        _state = STATE_MOVING;
+        xSemaphoreGive(_telemetryMutex);
+    }
+
+    _steppers[axis]->move(steps);
+    _phaseStartTime = millis();
+    Serial.printf("[MotionController] Jogging axis %d: %d steps at %u Hz\n", axis, steps, jogSpeed);
+}
 
 void MotionController::moveToPosition(float positionMm) {
     MotionCommand cmd = {CMD_MOVE_POS, positionMm, ""};
@@ -449,22 +548,25 @@ void MotionController::startMoveRoutine(float targetMm) {
         return;
     }
 
-    DeviceConfig cfg = configManager.getConfig();
-    targetMm = constrain(targetMm, 0.0f, cfg.maxTravelMm);
+    targetMm = constrain(targetMm, 0.0f, _maxTravelMm);
 
     enableDrivers(true);
 
     for (int i = 0; i < 4; i++) {
         if (!_steppers[i]) continue;
-        float stepsPerMm = 25.0f * (float)cfg.steppers[i].microsteps;
-        uint32_t speedSteps = (uint32_t)roundf(cfg.maxSpeedMmS * stepsPerMm);
-        uint32_t accelSteps = (uint32_t)roundf(cfg.accelerationMmS2 * stepsPerMm);
+        float stepsPerMm = _stepsPerMm[i];
+        uint32_t speedSteps = (uint32_t)roundf(_maxSpeedMmS * stepsPerMm);
+        uint32_t accelSteps = (uint32_t)roundf(_accelerationMmS2 * stepsPerMm);
 
         _steppers[i]->setSpeedInHz(speedSteps);
         _steppers[i]->setAcceleration(accelSteps);
 
         int32_t targetSteps = (int32_t)roundf(targetMm * stepsPerMm);
         _steppers[i]->moveTo(targetSteps);
+    }
+
+    for (int i = 0; i < 4; i++) {
+        _diagFilterCount[i] = 0;
     }
 
     auto presets = configManager.getPresets();
@@ -489,7 +591,6 @@ void MotionController::startMoveRoutine(float targetMm) {
 
 void MotionController::processMovement() {
     unsigned long now = millis();
-    DeviceConfig cfg = configManager.getConfig();
 
     // StallGuard collision detection during normal travel
     bool isMasked = (now - _phaseStartTime < MOVE_STALL_MASK_MS);
@@ -497,10 +598,11 @@ void MotionController::processMovement() {
     if (!isMasked) {
         for (int i = 0; i < 4; i++) {
             if (digitalRead(_axes[i].diagPin) == HIGH) {
-                delayMicroseconds(50);
-                if (digitalRead(_axes[i].diagPin) == HIGH) {
+                _diagFilterCount[i]++;
+                if (_diagFilterCount[i] >= DIAG_DEBOUNCE_CYCLES) {
                     // COLLISION DETECTED!
-                    Serial.printf("[MotionController] COLLISION DETECTED on Axis %d! Emergency stop!\n", i);
+                    Serial.printf("[MotionController] COLLISION DETECTED on Axis %d (DIAG HIGH for %d ms)! Emergency stop!\n",
+                                  i, DIAG_DEBOUNCE_CYCLES);
 
                     // Stop all axes immediately
                     for (int j = 0; j < 4; j++) {
@@ -519,11 +621,13 @@ void MotionController::processMovement() {
                         xSemaphoreGive(_telemetryMutex);
                     }
 
-                    if (cfg.disableOnStandstill) {
+                    if (_disableOnStandstill) {
                         enableDrivers(false);
                     }
                     return;
                 }
+            } else {
+                _diagFilterCount[i] = 0;
             }
         }
     }
@@ -542,12 +646,14 @@ void MotionController::processMovement() {
 
     if (allDone) {
         if (xSemaphoreTake(_telemetryMutex, portMAX_DELAY) == pdTRUE) {
-            _currentPositionMm = _targetPositionMm;
+            if (_homed) {
+                _currentPositionMm = _targetPositionMm;
+            }
             _state = STATE_IDLE;
             xSemaphoreGive(_telemetryMutex);
         }
 
-        if (cfg.disableOnStandstill) {
+        if (_disableOnStandstill) {
             enableDrivers(false);
         }
 
@@ -566,8 +672,6 @@ void MotionController::stop() {
         }
     }
 
-    DeviceConfig cfg = configManager.getConfig();
-
     if (xSemaphoreTake(_telemetryMutex, portMAX_DELAY) == pdTRUE) {
         if (_state == STATE_HOMING_TRAVEL || _state == STATE_HOMING_BACKOFF) {
             _homed = false;
@@ -581,7 +685,7 @@ void MotionController::stop() {
         xSemaphoreGive(_telemetryMutex);
     }
 
-    if (cfg.disableOnStandstill) {
+    if (_disableOnStandstill) {
         enableDrivers(false);
     }
 
@@ -592,6 +696,7 @@ void MotionController::reloadConfig() {
     if (_state != STATE_IDLE) return;
 
     DeviceConfig cfg = configManager.getConfig();
+    updateCachedConfig(cfg);
     for (int i = 0; i < 4; i++) {
         configureDriver(i);
         if (_steppers[i]) {

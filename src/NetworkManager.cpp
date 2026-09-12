@@ -185,6 +185,12 @@ void NetworkManager::handleWsMessage(void *arg, uint8_t *data, size_t len, Async
             } else if (cmd.equalsIgnoreCase("stop")) {
                 MotionCommand mc = {CMD_STOP, 0.0f, ""};
                 if (_commandQueue) xQueueSend(_commandQueue, &mc, 0);
+            } else if (cmd.equalsIgnoreCase("jog")) {
+                int axis = doc["axis"] | 0;
+                int32_t steps = doc["steps"] | 0;
+                uint32_t speed = doc["speed"] | 0;
+                MotionCommand mc = {CMD_JOG, 0.0f, "", axis, steps, speed};
+                if (_commandQueue) xQueueSend(_commandQueue, &mc, 0);
             }
         }
     }
@@ -317,6 +323,47 @@ void NetworkManager::setupWebServer() {
         }
     });
 
+    // API Jog (Pre-Homing Axis Verification & Bench Testing)
+    auto handleJog = [this](AsyncWebServerRequest *request) {
+        auto getParamVal = [request](const String& name) -> String {
+            if (request->hasParam(name, true)) return request->getParam(name, true)->value();
+            if (request->hasParam(name)) return request->getParam(name)->value();
+            return "";
+        };
+
+        String axisStr = getParamVal("axis");
+        String stepsStr = getParamVal("steps");
+        String speedStr = getParamVal("speed");
+
+        if (axisStr.length() == 0 || stepsStr.length() == 0) {
+            request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"Missing axis or steps parameter\"}");
+            return;
+        }
+
+        int axis = axisStr.toInt();
+        int32_t steps = stepsStr.toInt();
+        uint32_t speed = (speedStr.length() > 0) ? speedStr.toInt() : 0;
+
+        if (axis < 0 || axis > 3) {
+            request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"Invalid axis (must be 0-3)\"}");
+            return;
+        }
+
+        if (motion.getState() == STATE_ERROR && motion.getErrorString() == "DRIVER_INIT_FAILED") {
+            request->send(500, "application/json", "{\"status\":\"error\",\"message\":\"Rejected: TMC2209 driver init failed\"}");
+            return;
+        }
+
+        if (motion.jogAxis(axis, steps, speed)) {
+            request->send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Jog command dispatched\"}");
+        } else {
+            request->send(503, "application/json", "{\"status\":\"error\",\"message\":\"Failed to queue jog command (busy or queue full)\"}");
+        }
+    };
+
+    _server.on("/api/jog", HTTP_GET, handleJog);
+    _server.on("/api/jog", HTTP_POST, handleJog);
+
     // API Config Export (Download as JSON file)
     _server.on("/api/config/export", HTTP_GET, [](AsyncWebServerRequest *request) {
         String json = configManager.exportJson();
@@ -345,8 +392,13 @@ void NetworkManager::setupWebServer() {
         }
     };
 
-    _server.addHandler(new AsyncCallbackJsonWebHandler("/api/config", handleConfigImport));
-    _server.addHandler(new AsyncCallbackJsonWebHandler("/api/config/import", handleConfigImport));
+    auto configHandler = new AsyncCallbackJsonWebHandler("/api/config", handleConfigImport);
+    configHandler->setMaxContentLength(4096);
+    _server.addHandler(configHandler);
+
+    auto configImportHandler = new AsyncCallbackJsonWebHandler("/api/config/import", handleConfigImport);
+    configImportHandler->setMaxContentLength(4096);
+    _server.addHandler(configImportHandler);
 
     // API Presets GET
     _server.on("/api/presets", HTTP_GET, [](AsyncWebServerRequest *request) {

@@ -30,11 +30,12 @@ void ConfigManager::setDefaults() {
     _config.homingBackoffMm = 3.0f;
     _config.disableOnStandstill = true;
 
+    const uint8_t defaultSgThrs[4] = {3, 3, 5, 5};
     for (int i = 0; i < 4; i++) {
-        _config.steppers[i].sgThrs = 100;
+        _config.steppers[i].sgThrs = defaultSgThrs[i];
         _config.steppers[i].current = 600;
         _config.steppers[i].microsteps = 16;
-        _config.steppers[i].invertDir = false;
+        _config.steppers[i].invertDir = false; // 180° mirrored motor mounting means all 4 motors rotate in identical direction
     }
 
     _config.presets.clear();

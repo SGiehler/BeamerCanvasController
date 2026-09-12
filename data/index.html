@@ -455,6 +455,77 @@
             </div>
         </div>
 
+        <!-- MANUAL AXIS JOG / BENCH TEST CARD -->
+        <div class="card">
+            <div class="card-header">
+                <span class="card-title">Manual Axis Jog / Bench Test</span>
+                <span style="font-size:0.75rem; color:var(--text-sub);">Pre-Homing Direction Verification</span>
+            </div>
+            <p style="font-size:0.8rem; color:var(--text-sub); margin-bottom:14px;">
+                Use single-axis jog to verify motor rotation direction with tape flags before mounting shutter blades.
+                Homing moves outwards (-). Masking moves towards screen center (+). Allowed even when not homed.
+            </p>
+            <div class="form-grid" style="grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));">
+                <!-- Axis 0: Top Left (X) -->
+                <div class="metric-box" style="text-align:center;">
+                    <div style="font-weight:700; font-size:0.85rem; margin-bottom:4px;">Top Left (X)</div>
+                    <div style="font-size:0.7rem; color:var(--text-sub); margin-bottom:10px;">Endstop: UP (-) | Mask: DOWN (+)</div>
+                    <div class="btn-row" style="justify-content:center; gap:6px;">
+                        <button class="btn btn-secondary btn-sm" onclick="jogAxis(0, -400)">- 1mm</button>
+                        <button class="btn btn-secondary btn-sm" onclick="jogAxis(0, -1600)">- 4mm</button>
+                        <button class="btn btn-primary btn-sm" onclick="jogAxis(0, 1600)">+ 4mm</button>
+                        <button class="btn btn-primary btn-sm" onclick="jogAxis(0, 400)">+ 1mm</button>
+                    </div>
+                </div>
+                <!-- Axis 1: Top Right (Y) -->
+                <div class="metric-box" style="text-align:center;">
+                    <div style="font-weight:700; font-size:0.85rem; margin-bottom:4px;">Top Right (Y)</div>
+                    <div style="font-size:0.7rem; color:var(--text-sub); margin-bottom:10px;">Endstop: UP (-) | Mask: DOWN (+)</div>
+                    <div class="btn-row" style="justify-content:center; gap:6px;">
+                        <button class="btn btn-secondary btn-sm" onclick="jogAxis(1, -400)">- 1mm</button>
+                        <button class="btn btn-secondary btn-sm" onclick="jogAxis(1, -1600)">- 4mm</button>
+                        <button class="btn btn-primary btn-sm" onclick="jogAxis(1, 1600)">+ 4mm</button>
+                        <button class="btn btn-primary btn-sm" onclick="jogAxis(1, 400)">+ 1mm</button>
+                    </div>
+                </div>
+                <!-- Axis 2: Bottom Left (Z) -->
+                <div class="metric-box" style="text-align:center;">
+                    <div style="font-weight:700; font-size:0.85rem; margin-bottom:4px;">Bottom Left (Z)</div>
+                    <div style="font-size:0.7rem; color:var(--text-sub); margin-bottom:10px;">Endstop: DOWN (-) | Mask: UP (+)</div>
+                    <div class="btn-row" style="justify-content:center; gap:6px;">
+                        <button class="btn btn-secondary btn-sm" onclick="jogAxis(2, -400)">- 1mm</button>
+                        <button class="btn btn-secondary btn-sm" onclick="jogAxis(2, -1600)">- 4mm</button>
+                        <button class="btn btn-primary btn-sm" onclick="jogAxis(2, 1600)">+ 4mm</button>
+                        <button class="btn btn-primary btn-sm" onclick="jogAxis(2, 400)">+ 1mm</button>
+                    </div>
+                </div>
+                <!-- Axis 3: Bottom Right (A) -->
+                <div class="metric-box" style="text-align:center;">
+                    <div style="font-weight:700; font-size:0.85rem; margin-bottom:4px;">Bottom Right (A)</div>
+                    <div style="font-size:0.7rem; color:var(--text-sub); margin-bottom:10px;">Endstop: DOWN (-) | Mask: UP (+)</div>
+                    <div class="btn-row" style="justify-content:center; gap:6px;">
+                        <button class="btn btn-secondary btn-sm" onclick="jogAxis(3, -400)">- 1mm</button>
+                        <button class="btn btn-secondary btn-sm" onclick="jogAxis(3, -1600)">- 4mm</button>
+                        <button class="btn btn-primary btn-sm" onclick="jogAxis(3, 1600)">+ 4mm</button>
+                        <button class="btn btn-primary btn-sm" onclick="jogAxis(3, 400)">+ 1mm</button>
+                    </div>
+                </div>
+            </div>
+            <div style="display:flex; align-items:center; gap:10px; margin-top:14px; flex-wrap:wrap;">
+                <label style="font-size:0.75rem; color:var(--text-sub); font-weight:600; text-transform:uppercase;">Custom Jog:</label>
+                <select id="jogAxisSelect" style="background:var(--bg-card-sub); border:1px solid var(--border); color:var(--text-main); border-radius:var(--radius); padding:6px 10px; font-size:0.85rem;">
+                    <option value="0">Top Left (X)</option>
+                    <option value="1">Top Right (Y)</option>
+                    <option value="2">Bottom Left (Z)</option>
+                    <option value="3">Bottom Right (A)</option>
+                </select>
+                <input type="number" id="jogStepsInput" value="1600" step="100" style="width:100px; background:var(--bg-card-sub); border:1px solid var(--border); color:var(--text-main); border-radius:var(--radius); padding:6px 10px; font-size:0.85rem;" placeholder="Steps">
+                <input type="number" id="jogSpeedInput" value="800" step="100" style="width:100px; background:var(--bg-card-sub); border:1px solid var(--border); color:var(--text-main); border-radius:var(--radius); padding:6px 10px; font-size:0.85rem;" placeholder="Speed Hz">
+                <button class="btn btn-secondary btn-sm" onclick="triggerCustomJog(-1)">Jog -</button>
+                <button class="btn btn-primary btn-sm" onclick="triggerCustomJog(1)">Jog +</button>
+            </div>
+        </div>
+
         <!-- TMC2209 DIAGNOSTICS CARD -->
         <div class="card">
             <div class="card-header">
@@ -929,6 +1000,27 @@
             .then(res => res.json())
             .then(data => showAlert(data.message || `Moving to ${name}...`))
             .catch(err => showAlert('Move failed', true));
+        }
+
+        // --- Manual Axis Jog Handlers ---
+        function jogAxis(axis, steps, speed = 800) {
+            fetch(`/api/jog?axis=${axis}&steps=${steps}&speed=${speed}`)
+                .then(res => res.json())
+                .then(data => {
+                    if (data.status === 'ok') {
+                        showAlert(`Jogging Axis ${axis} (${steps > 0 ? '+' : ''}${steps} steps)...`);
+                    } else {
+                        showAlert(`Jog failed: ${data.message}`, true);
+                    }
+                })
+                .catch(err => showAlert('Jog request failed', true));
+        }
+
+        function triggerCustomJog(dir) {
+            const axis = parseInt(document.getElementById('jogAxisSelect').value);
+            const steps = parseInt(document.getElementById('jogStepsInput').value) * dir;
+            const speed = parseInt(document.getElementById('jogSpeedInput').value) || 800;
+            jogAxis(axis, steps, speed);
         }
 
         // --- Presets & Config Load/Save ---
