@@ -235,10 +235,19 @@ void NetworkManager::broadcastTelemetry(const MotionTelemetry& t) {
 }
 
 void NetworkManager::setupWebServer() {
-    // Serve WebUI from LittleFS
-    _server.on("/", HTTP_GET, [](AsyncWebServerRequest *request) {
-        if (LittleFS.exists("/index.html")) {
+    // Serve WebUI from LittleFS with transparent GZIP compression
+    auto sendIndex = [](AsyncWebServerRequest *request) {
+        if (LittleFS.exists("/index.html.gz") && request->hasHeader("Accept-Encoding") && request->header("Accept-Encoding").indexOf("gzip") >= 0) {
+            AsyncWebServerResponse *response = request->beginResponse(LittleFS, "/index.html.gz", "text/html");
+            response->addHeader("Content-Encoding", "gzip");
+            response->addHeader("Cache-Control", "no-cache");
+            request->send(response);
+        } else if (LittleFS.exists("/index.html")) {
             request->send(LittleFS, "/index.html", "text/html");
+        } else if (LittleFS.exists("/index.html.gz")) {
+            AsyncWebServerResponse *response = request->beginResponse(LittleFS, "/index.html.gz", "text/html");
+            response->addHeader("Content-Encoding", "gzip");
+            request->send(response);
         } else {
             request->send(200, "text/html",
                 "<!DOCTYPE html><html><head><title>BeamerShutter</title></head>"
@@ -247,7 +256,11 @@ void NetworkManager::setupWebServer() {
                 "<p>Filesystem image not found. Please upload LittleFS image via <a href='/update' style='color:#4ecdc4'>OTA Update</a>.</p>"
                 "</body></html>");
         }
-    });
+    };
+
+    _server.on("/", HTTP_GET, sendIndex);
+    _server.on("/index.html", HTTP_GET, sendIndex);
+    _server.serveStatic("/", LittleFS, "/").setDefaultFile("index.html");
 
     // API Status
     _server.on("/api/status", HTTP_GET, [this](AsyncWebServerRequest *request) {
