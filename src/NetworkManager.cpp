@@ -1,4 +1,5 @@
 #include "NetworkManager.h"
+#include "MqttManager.h"
 #include <ESPmDNS.h>
 #include <AsyncJson.h>
 #define ELEGANTOTA_USE_ASYNC_WEBSERVER 1
@@ -20,6 +21,7 @@ NetworkManager::NetworkManager() :
     _commandQueue(nullptr),
     _isApMode(false),
     _forceApMode(false),
+    _wasMoving(false),
     _lastBroadcast(0),
     _bootTime(0),
     _resetMarkerCleared(false),
@@ -354,6 +356,11 @@ void NetworkManager::setupWebServer() {
             return;
         }
 
+        if (motion.isMoving()) {
+            request->send(409, "application/json", "{\"status\":\"error\",\"message\":\"Rejected: Controller is busy moving\"}");
+            return;
+        }
+
         if (motion.jogAxis(axis, steps, speed)) {
             request->send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Jog command dispatched\"}");
         } else {
@@ -386,6 +393,7 @@ void NetworkManager::setupWebServer() {
         if (configManager.importJson(jsonStr, err)) {
             MotionCommand cmd = {CMD_RELOAD_CONFIG, 0.0f, ""};
             if (_commandQueue) xQueueSend(_commandQueue, &cmd, 0);
+            mqttManager.reloadConfig();
             request->send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Configuration saved\"}");
         } else {
             request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"" + err + "\"}");
@@ -476,10 +484,11 @@ void NetworkManager::loop() {
 
     // Periodic telemetry WebSocket broadcast
     unsigned long now = millis();
-    MotionTelemetry t = motion.getTelemetry();
-    unsigned long interval = t.moving ? 100 : 500; // High rate during motion, lower rate during idle
+    unsigned long interval = _wasMoving ? 100 : 500; // High rate during motion, lower rate during idle
 
     if (now - _lastBroadcast >= interval) {
+        MotionTelemetry t = motion.getTelemetry();
+        _wasMoving = t.moving;
         _lastBroadcast = now;
         broadcastTelemetry(t);
     }

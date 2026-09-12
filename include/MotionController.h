@@ -151,6 +151,7 @@ private:
     float _maxTravelMm;
     bool _disableOnStandstill;
     float _stepsPerMm[4];
+    StepperAxisConfig _steppersCfg[4];
 
     // Multi-sample digital debounce for input-only GPI pins (34, 35, 36, 39)
     static const uint8_t DIAG_DEBOUNCE_CYCLES = 3;

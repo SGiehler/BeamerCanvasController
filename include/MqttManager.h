@@ -13,6 +13,7 @@ public:
     MqttManager();
     void begin(QueueHandle_t cmdQueue);
     void loop();
+    void reloadConfig();
 
     void publishStatus(bool force = false);
     bool isConnected();
@@ -25,6 +26,9 @@ private:
     WiFiClient _wifiClient;
     PubSubClient _client;
     QueueHandle_t _commandQueue;
+
+    DeviceConfig _cachedConfig;
+    unsigned long _lastConfigCheck;
 
     unsigned long _lastReconnectAttempt;
     unsigned long _lastHeartbeat;

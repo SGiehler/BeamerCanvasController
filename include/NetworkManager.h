@@ -35,6 +35,7 @@ private:
 
     bool _isApMode;
     bool _forceApMode;
+    bool _wasMoving;
     unsigned long _lastBroadcast;
     unsigned long _bootTime;
     bool _resetMarkerCleared;

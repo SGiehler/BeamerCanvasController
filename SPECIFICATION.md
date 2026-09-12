@@ -137,18 +137,20 @@ Das System treibt über 4 unabhängige TMC2209-Schrittmotortreiber (im UART-Modu
 
 ## 5. Software-Architektur (FreeRTOS & Dual-Core)
 
-### 5.1 Strikte Core-Trennung
+### 5.1 Strikte Core-Trennung & Zero-Heap Architektur
 - **Core 1 (Echtzeit / Motion Engine)**:
   - Läuft in der `MotionTask` mit Priorität `configMAX_PRIORITIES - 1`.
   - `FastAccelStepper` Hardware-Timer Schrittgenerierung.
-  - DIAG-Pin-Überwachung im 1 kHz Takt mit 3-Tick-Filter.
-  - **Zero-Heap-Policy**: Alle Fahr- und Kinematik-Parameter (`maxTravelMm`, `homingBackoffMm`, etc.) werden als flache primitive Variablen gehalten. Keine Malloc/Free-Zyklen oder Mutex-Sperren während der Fahrt.
-  - **Keine blockierenden UART-Reads während der Fahrt**: `SG_RESULT()` wird nicht sequentiell im Fahr-Loop abgefragt, um die 24 ms "Blindzeit" vollständig zu eliminieren.
+  - DIAG-Pin-Überwachung im 1 kHz Takt mit 3-Tick-Filter (ausschließlich auf aktiv fahrenden Achsen `isRunning()`, um Fehlalarme durch ruhende Achsen auszuschließen).
+  - **Zero-Heap-Policy**: Alle Fahr-, Kinematik- und Treiber-Parameter (`maxTravelMm`, `homingBackoffMm`, `_steppersCfg[4]`, etc.) werden als flache primitive Variablen gehalten. Keine Malloc/Free-Zyklen oder Mutex-Sperren während der Fahrt, beim Homing oder beim Konfigurieren der Treiber.
+  - **Keine blockierenden UART-Reads während der Fahrt**: `SG_RESULT()` wird nicht sequentiell im Fahr-Loop abgefragt, um die 24 ms "Blindzeit" vollständig zu eliminieren. `SG_RESULT()` wird nur in `STATE_IDLE` für Standstill-Diagnose ausgelesen.
+  - **Homing-Sicherheitsüberwachung**: Sowohl Homing-Fahrt als auch Homing-Backoff (5s Safety-Timeout) sind gegen unendliches Blockieren abgesichert.
 - **Core 0 (Netzwerk & System)**:
-  - Läuft in einer dedizierten `NetworkTask`.
+  - Läuft in einer dedizierten `NetworkTask` (Core 0, Priorität 1).
   - WiFi Management (STA mit Fallback auf AP).
   - AsyncWebServer & WebSocket-Server.
-  - PubSubClient MQTT-Client.
+  - PubSubClient MQTT-Client mit gecachter Konfiguration (keine Heap-Allokationen im 2ms Loop).
+  - Telemetrie-Abfragen im NetworkTask sind auf die tatsächlichen Sende-Intervalle (100 ms / 500 ms) gedrosselt, um Lock-Contention auf dem Telemetrie-Mutex zu Core 1 zu minimieren.
   - ConfigManager (NVS / Preferences).
 - **Thread-Safety**: Kommunikation zwischen Core 0 und Core 1 über FreeRTOS `QueueHandle_t commandQueue` und Mutex-geschützte Status-Telemetry.
 
@@ -166,7 +168,8 @@ Das System treibt über 4 unabhängige TMC2209-Schrittmotortreiber (im UART-Modu
     - Numerische Werte: Fährt auf Zielposition in mm.
   - `beamershutter/preset/set`: Fährt auf Preset-Namen (z. B. `"16:9"`, `"21:9"`).
   - `beamershutter/home`: Startet Homing.
-  - `beamershutter/stop`: Sofortiger Not-Halt.
+  - `beamershutter/stop`: Sofortiger Not-Halt (setzt auch Fehlerstatus zurück).
+  - `beamershutter/command`: Universalkommandos (`home`, `stop`, `open`, `close`, `move:<pos>`, `preset:<name>`, `jog:<axis>:<steps>[:<speed>]`).
 - **Rate-Limiting**: Positions-Updates während der Fahrt werden auf 500 ms gedrosselt. Zustands- und Fehleränderungen werden sofort publiziert.
 
 ### 6.2 Home Assistant MQTT Auto-Discovery

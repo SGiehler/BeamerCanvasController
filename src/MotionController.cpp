@@ -24,6 +24,10 @@ MotionController::MotionController() {
         _cachedDiag[i] = false;
         _stepsPerMm[i] = 400.0f;
         _diagFilterCount[i] = 0;
+        _steppersCfg[i].current = 600;
+        _steppersCfg[i].microsteps = 16;
+        _steppersCfg[i].sgThrs = (i < 2) ? 3 : 5;
+        _steppersCfg[i].invertDir = false;
     }
 
     _homingSpeedMmS = 9.0f;
@@ -68,6 +72,7 @@ void MotionController::updateCachedConfig(const DeviceConfig& cfg) {
     _disableOnStandstill = cfg.disableOnStandstill;
     for (int i = 0; i < 4; i++) {
         _stepsPerMm[i] = 25.0f * (float)cfg.steppers[i].microsteps;
+        _steppersCfg[i] = cfg.steppers[i];
     }
 }
 
@@ -137,19 +142,17 @@ void MotionController::setupHardware() {
 }
 
 void MotionController::configureDriver(int i) {
-    if (!_drivers[i]) return;
-
-    DeviceConfig cfg = configManager.getConfig();
+    if (!_drivers[i] || i < 0 || i > 3) return;
 
     _drivers[i]->begin();
     _drivers[i]->toff(4);
     _drivers[i]->blank_time(24);
-    _drivers[i]->rms_current(cfg.steppers[i].current, 0.5f); // 50% hold current in standstill
+    _drivers[i]->rms_current(_steppersCfg[i].current, 0.5f); // 50% hold current in standstill
     _drivers[i]->iholddelay(10);
-    _drivers[i]->microsteps(cfg.steppers[i].microsteps);
+    _drivers[i]->microsteps(_steppersCfg[i].microsteps);
     _drivers[i]->en_spreadCycle(false); // StealthChop enabled (required for StallGuard4)
     _drivers[i]->TCOOLTHRS(0xFFFFF);    // Enable StallGuard across motion range
-    _drivers[i]->SGTHRS(cfg.steppers[i].sgThrs);
+    _drivers[i]->SGTHRS(_steppersCfg[i].sgThrs);
     _drivers[i]->semin(0);
     _drivers[i]->semax(0);
 }
@@ -412,6 +415,18 @@ void MotionController::processHomingBackoff() {
     unsigned long now = millis();
     if (now - _phaseStartTime < 50) return; // Allow backoff move to initiate
 
+    // Protect against hanging in backoff indefinitely
+    if (now - _phaseStartTime > 5000) {
+        Serial.println("[Homing] ERROR: Homing backoff timed out!");
+        stop();
+        if (xSemaphoreTake(_telemetryMutex, portMAX_DELAY) == pdTRUE) {
+            _state = STATE_ERROR;
+            _errorString = "HOMING_BACKOFF_TIMEOUT";
+            xSemaphoreGive(_telemetryMutex);
+        }
+        return;
+    }
+
     bool allDone = true;
     for (int i = 0; i < 4; i++) {
         if (_steppers[i] && _steppers[i]->isRunning()) {
@@ -461,7 +476,7 @@ void MotionController::processHomingBackoff() {
 // ---------------------------------------------------------------------------
 
 bool MotionController::jogAxis(int axis, int32_t steps, uint32_t speed) {
-    if (axis < 0 || axis > 3) return false;
+    if (axis < 0 || axis > 3 || isMoving()) return false;
     MotionCommand cmd;
     memset(&cmd, 0, sizeof(cmd));
     cmd.type = CMD_JOG;
@@ -597,7 +612,7 @@ void MotionController::processMovement() {
 
     if (!isMasked) {
         for (int i = 0; i < 4; i++) {
-            if (digitalRead(_axes[i].diagPin) == HIGH) {
+            if (_steppers[i] && _steppers[i]->isRunning() && digitalRead(_axes[i].diagPin) == HIGH) {
                 _diagFilterCount[i]++;
                 if (_diagFilterCount[i] >= DIAG_DEBOUNCE_CYCLES) {
                     // COLLISION DETECTED!
@@ -681,6 +696,7 @@ void MotionController::stop() {
         }
         _targetPositionMm = _currentPositionMm;
         _activePreset = "";
+        _errorString = "";
         _state = STATE_IDLE;
         xSemaphoreGive(_telemetryMutex);
     }

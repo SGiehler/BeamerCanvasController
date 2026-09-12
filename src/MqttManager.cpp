@@ -23,6 +23,8 @@ MqttManager::MqttManager() :
 
 void MqttManager::begin(QueueHandle_t cmdQueue) {
     _commandQueue = cmdQueue;
+    _cachedConfig = configManager.getConfig();
+    _lastConfigCheck = millis();
     _client.setBufferSize(2048); // Ample buffer for Home Assistant discovery payloads
 
     _client.setCallback([this](char* topic, byte* payload, unsigned int length) {
@@ -32,14 +34,23 @@ void MqttManager::begin(QueueHandle_t cmdQueue) {
     Serial.println("[MqttManager] Initialized.");
 }
 
+void MqttManager::reloadConfig() {
+    _cachedConfig = configManager.getConfig();
+    _lastConfigCheck = millis();
+}
+
 bool MqttManager::isConnected() {
     return _client.connected();
 }
 
 void MqttManager::loop() {
-    DeviceConfig cfg = configManager.getConfig();
+    unsigned long now = millis();
+    if (now - _lastConfigCheck >= 2000) {
+        _lastConfigCheck = now;
+        _cachedConfig = configManager.getConfig();
+    }
 
-    if (!cfg.mqttEnabled || cfg.mqttHost.length() == 0) {
+    if (!_cachedConfig.mqttEnabled || _cachedConfig.mqttHost.length() == 0) {
         return;
     }
 
@@ -48,7 +59,6 @@ void MqttManager::loop() {
     }
 
     if (!_client.connected()) {
-        unsigned long now = millis();
         if (now - _lastReconnectAttempt > 5000) {
             _lastReconnectAttempt = now;
             connect();
@@ -60,7 +70,7 @@ void MqttManager::loop() {
 }
 
 void MqttManager::connect() {
-    DeviceConfig cfg = configManager.getConfig();
+    DeviceConfig& cfg = _cachedConfig;
 
     _client.setServer(cfg.mqttHost.c_str(), cfg.mqttPort);
 
@@ -131,7 +141,7 @@ void MqttManager::onMessage(char* topic, byte* payload, unsigned int length) {
     String topicStr = String(topic);
     Serial.printf("[MqttManager] Received [%s]: %s\n", topic, msg.c_str());
 
-    DeviceConfig cfg = configManager.getConfig();
+    DeviceConfig& cfg = _cachedConfig;
     MotionCommand cmd = {CMD_NONE, 0.0f, ""};
 
     if (topicStr.endsWith("/set") || topicStr.endsWith("/move")) {
@@ -173,6 +183,25 @@ void MqttManager::onMessage(char* topic, byte* payload, unsigned int length) {
         } else if (msg.startsWith("preset:")) {
             cmd.type = CMD_MOVE_PRESET;
             strncpy(cmd.preset, msg.substring(7).c_str(), sizeof(cmd.preset) - 1);
+        } else if (msg.startsWith("jog:")) {
+            // Format: jog:<axis>:<steps>[:<speed>]
+            int firstColon = msg.indexOf(':', 4);
+            if (firstColon > 0) {
+                int axis = msg.substring(4, firstColon).toInt();
+                int secondColon = msg.indexOf(':', firstColon + 1);
+                int32_t steps = 0;
+                uint32_t speed = 0;
+                if (secondColon > 0) {
+                    steps = msg.substring(firstColon + 1, secondColon).toInt();
+                    speed = msg.substring(secondColon + 1).toInt();
+                } else {
+                    steps = msg.substring(firstColon + 1).toInt();
+                }
+                cmd.type = CMD_JOG;
+                cmd.axisIndex = axis;
+                cmd.steps = steps;
+                cmd.speed = speed;
+            }
         }
     }
 
@@ -208,7 +237,7 @@ void MqttManager::publishStatus(bool force) {
         _lastPublishedError = t.errorString;
         _lastPublishedPreset = t.activePreset;
 
-        DeviceConfig cfg = configManager.getConfig();
+        DeviceConfig& cfg = _cachedConfig;
 
         // 1. Publish JSON Status
         JsonDocument doc;
@@ -232,7 +261,7 @@ void MqttManager::publishStatus(bool force) {
 }
 
 void MqttManager::publishDiscovery() {
-    DeviceConfig cfg = configManager.getConfig();
+    DeviceConfig& cfg = _cachedConfig;
     String baseTopic = cfg.mqttTopic;
     String devId = cfg.deviceName;
     devId.toLowerCase();
