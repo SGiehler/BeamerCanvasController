@@ -2,8 +2,7 @@
 #include "MqttManager.h"
 #include <ESPmDNS.h>
 #include <AsyncJson.h>
-#define ELEGANTOTA_USE_ASYNC_WEBSERVER 1
-#include <ElegantOTA.h>
+#include <Update.h>
 
 #ifndef FIRMWARE_VERSION
 #define FIRMWARE_VERSION "2.0.0"
@@ -66,9 +65,6 @@ void NetworkManager::begin(QueueHandle_t cmdQueue) {
     // Setup WebSockets and WebServer
     setupWebSocket();
     setupWebServer();
-
-    // Start ElegantOTA
-    ElegantOTA.begin(&_server);
 
     // Start Server
     _server.begin();
@@ -249,6 +245,54 @@ void NetworkManager::setupWebServer() {
         }
     });
 
+    // Native OTA Update Page
+    _server.on("/update", HTTP_GET, [](AsyncWebServerRequest *request) {
+        if (LittleFS.exists("/update.html")) {
+            request->send(LittleFS, "/update.html", "text/html");
+        } else {
+            request->send(404, "text/plain", "update.html not found on LittleFS");
+        }
+    });
+
+    // Native OTA Update Handler (Firmware & Filesystem, matching Paketkasten)
+    _server.on("/update", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        bool success = !Update.hasError();
+        AsyncWebServerResponse *response = request->beginResponse(200, "text/plain", success ? "OK" : "FAIL");
+        response->addHeader("Connection", "close");
+        request->send(response);
+        if (success) {
+            _shouldRestart = true;
+            _restartTime = millis() + 1500;
+        }
+    }, [this](AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final) {
+        if (!index) {
+            int cmd = U_FLASH; // Default to firmware update
+            if (request->hasParam("type")) {
+                String type = request->getParam("type")->value();
+                if (type == "filesystem" || type == "littlefs" || type == "spiffs") {
+                    cmd = U_SPIFFS;
+                }
+            }
+            
+            Serial.printf("[OTA] Update Start: %s (Type: %s)\n", filename.c_str(), cmd == U_SPIFFS ? "Filesystem" : "Firmware");
+            if (!Update.begin(UPDATE_SIZE_UNKNOWN, cmd)) {
+                Update.printError(Serial);
+            }
+        }
+        if (!Update.hasError()) {
+            if (Update.write(data, len) != len) {
+                Update.printError(Serial);
+            }
+        }
+        if (final) {
+            if (Update.end(true)) {
+                Serial.printf("[OTA] Update Success: %u Bytes\n", (unsigned)(index + len));
+            } else {
+                Update.printError(Serial);
+            }
+        }
+    });
+
     // API Status
     _server.on("/api/status", HTTP_GET, [this](AsyncWebServerRequest *request) {
         MotionTelemetry t = motion.getTelemetry();
@@ -405,11 +449,23 @@ void NetworkManager::setupWebServer() {
         String jsonStr;
         serializeJson(json, jsonStr);
         String err;
+        String oldSsid = configManager.getConfig().wifiSsid;
+        String oldPass = configManager.getConfig().wifiPassword;
         if (configManager.importJson(jsonStr, err)) {
             MotionCommand cmd = {CMD_RELOAD_CONFIG, 0.0f, ""};
             if (_commandQueue) xQueueSend(_commandQueue, &cmd, 0);
             mqttManager.reloadConfig();
-            request->send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Configuration saved\"}");
+
+            bool wifiChanged = (configManager.getConfig().wifiSsid != oldSsid) || 
+                               (configManager.getConfig().wifiPassword != oldPass);
+
+            if (wifiChanged) {
+                request->send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Configuration saved. WiFi settings changed - restarting controller...\",\"restart\":true}");
+                _shouldRestart = true;
+                _restartTime = millis() + 1500;
+            } else {
+                request->send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Configuration saved\"}");
+            }
         } else {
             request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"" + err + "\"}");
         }
@@ -481,7 +537,6 @@ void NetworkManager::setupWebServer() {
 
 void NetworkManager::loop() {
     _ws.cleanupClients(2);
-    ElegantOTA.loop();
 
     // Clear double-reset RTC marker after 4 seconds of stable uptime
     if (!_resetMarkerCleared && millis() - _bootTime > 4000) {

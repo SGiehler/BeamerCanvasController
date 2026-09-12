@@ -1559,7 +1559,11 @@
             })
             .then(res => res.json())
             .then(data => {
-                showAlert('Configuration saved successfully');
+                if (data.restart) {
+                    showAlert('WLAN gespeichert! Controller startet neu und verbindet sich...', false);
+                } else {
+                    showAlert('Configuration saved successfully');
+                }
                 loadConfig();
             })
             .catch(err => showAlert('Failed to save configuration', true));

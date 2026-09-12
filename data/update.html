@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>BeamerShutter - Firmware & Filesystem Update</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>
+        :root {
+            --bg-primary: #0f111a;
+            --bg-card: #1a1d2e;
+            --bg-card-sub: #131625;
+            --border: #282c44;
+            --accent: #4e7dfc;
+            --accent-hover: #3d6ae8;
+            --text-main: #f0f2f8;
+            --text-sub: #8d94ab;
+            --success: #10b981;
+            --danger: #ef4444;
+            --radius: 8px;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background-color: var(--bg-primary);
+            color: var(--text-main);
+            margin: 0;
+            padding: 24px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+        }
+
+        .container {
+            width: 100%;
+            max-width: 620px;
+        }
+
+        h1 {
+            font-size: 1.8rem;
+            font-weight: 700;
+            letter-spacing: -0.5px;
+            text-align: center;
+            margin-bottom: 8px;
+            color: var(--text-main);
+        }
+
+        .subtitle {
+            text-align: center;
+            color: var(--text-sub);
+            font-size: 0.9rem;
+            margin-bottom: 24px;
+        }
+
+        .card {
+            background-color: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 24px;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+            margin-bottom: 20px;
+        }
+
+        h2 {
+            font-size: 1.25rem;
+            font-weight: 600;
+            border-bottom: 1px solid var(--border);
+            padding-bottom: 12px;
+            margin-bottom: 16px;
+            color: var(--text-main);
+        }
+
+        .drop-zone {
+            border: 2px dashed var(--border);
+            background-color: var(--bg-card-sub);
+            border-radius: var(--radius);
+            padding: 28px 16px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            margin-bottom: 16px;
+        }
+
+        .drop-zone:hover, .drop-zone--over {
+            border-color: var(--accent);
+            background-color: rgba(78, 125, 252, 0.08);
+        }
+
+        .drop-zone__prompt {
+            color: var(--text-sub);
+            font-size: 0.9rem;
+            pointer-events: none;
+        }
+
+        input[type="file"] {
+            display: none;
+        }
+
+        .btn {
+            display: inline-block;
+            font-family: inherit;
+            font-weight: 600;
+            text-align: center;
+            cursor: pointer;
+            border: 1px solid transparent;
+            padding: 12px 20px;
+            font-size: 0.95rem;
+            border-radius: var(--radius);
+            text-decoration: none;
+            width: 100%;
+            transition: all 0.2s;
+        }
+
+        .btn-primary {
+            color: #fff;
+            background-color: var(--accent);
+        }
+
+        .btn-primary:hover {
+            background-color: var(--accent-hover);
+        }
+
+        .btn-secondary {
+            background-color: transparent;
+            border-color: var(--border);
+            color: var(--text-main);
+            margin-top: 14px;
+        }
+
+        .btn-secondary:hover {
+            background-color: var(--bg-card-sub);
+            border-color: var(--text-sub);
+        }
+
+        .progress {
+            width: 100%;
+            background-color: var(--bg-card-sub);
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            margin-top: 16px;
+            overflow: hidden;
+            height: 22px;
+            display: none;
+        }
+
+        .bar {
+            width: 0%;
+            height: 100%;
+            background: linear-gradient(90deg, var(--accent), #10b981);
+            text-align: center;
+            line-height: 22px;
+            color: white;
+            font-size: 0.8rem;
+            font-weight: 700;
+            transition: width .2s ease;
+        }
+
+        .status {
+            margin-top: 12px;
+            font-size: 0.9rem;
+            text-align: center;
+            font-weight: 500;
+            min-height: 20px;
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>BeamerShutter v2</h1>
+    <div class="subtitle">ESP32 Over-The-Air Firmware &amp; Filesystem Update</div>
+
+    <div class="card">
+        <h2>1. Upload Firmware (firmware.bin)</h2>
+        <form id="upload_form_fw" action="/update?type=firmware" enctype="multipart/form-data" method="post">
+            <div class="drop-zone" id="drop_zone_fw">
+                <span class="drop-zone__prompt">Drag &amp; drop <b>firmware.bin</b> here or click to browse</span>
+                <input type="file" name="update" id="update_fw" accept=".bin">
+            </div>
+            <input type="submit" value="Flash Firmware" class="btn btn-primary">
+        </form>
+        <div class="progress" id="progress_fw">
+            <div class="bar" id="bar_fw">0%</div>
+        </div>
+        <div class="status" id="status_fw"></div>
+
+        <h2 style="margin-top: 36px;">2. Upload Filesystem (littlefs.bin)</h2>
+        <form id="upload_form_fs" action="/update?type=filesystem" enctype="multipart/form-data" method="post">
+            <div class="drop-zone" id="drop_zone_fs">
+                <span class="drop-zone__prompt">Drag &amp; drop <b>littlefs.bin</b> here or click to browse</span>
+                <input type="file" name="update" id="update_fs" accept=".bin">
+            </div>
+            <input type="submit" value="Flash Filesystem" class="btn btn-primary">
+        </form>
+        <div class="progress" id="progress_fs">
+            <div class="bar" id="bar_fs">0%</div>
+        </div>
+        <div class="status" id="status_fs"></div>
+
+        <a href="/" class="btn btn-secondary">Back to Dashboard</a>
+    </div>
+</div>
+
+<script>
+    function setupUploadForm(formId, barId, progressId, statusId) {
+        document.getElementById(formId).addEventListener('submit', function(e) {
+            e.preventDefault();
+            const form = e.target;
+            const fileInput = form.querySelector('input[type="file"]');
+            const file = fileInput.files[0];
+            const statusEl = document.getElementById(statusId);
+            const progressEl = document.getElementById(progressId);
+            const barEl = document.getElementById(barId);
+
+            if (!file) {
+                statusEl.innerHTML = "Please select a .bin file first.";
+                statusEl.style.color = "var(--danger)";
+                return;
+            }
+
+            const data = new FormData(form);
+            const xhr = new XMLHttpRequest();
+            xhr.open('POST', form.action, true);
+
+            progressEl.style.display = 'block';
+            barEl.style.width = '0%';
+            barEl.innerHTML = '0%';
+            statusEl.innerHTML = "Uploading " + file.name + "...";
+            statusEl.style.color = "var(--text-main)";
+
+            xhr.upload.addEventListener('progress', function(e) {
+                if (e.lengthComputable) {
+                    const percent = Math.round((e.loaded / e.total) * 100);
+                    barEl.style.width = percent + '%';
+                    barEl.innerHTML = percent + '%';
+                }
+            });
+
+            xhr.onload = function() {
+                if (xhr.status === 200) {
+                    barEl.style.width = '100%';
+                    barEl.innerHTML = '100%';
+                    statusEl.innerHTML = "Upload complete! Flashing and restarting controller...";
+                    statusEl.style.color = "var(--success)";
+                    setTimeout(function(){ 
+                        statusEl.innerHTML = "Reconnecting to Dashboard...";
+                        window.location.href = '/'; 
+                    }, 5000);
+                } else {
+                    statusEl.innerHTML = "Update failed: " + (xhr.responseText || "Error code " + xhr.status);
+                    statusEl.style.color = "var(--danger)";
+                }
+            };
+
+            xhr.onerror = function() {
+                statusEl.innerHTML = "Network connection error during update.";
+                statusEl.style.color = "var(--danger)";
+            };
+
+            xhr.send(data);
+        });
+    }
+
+    function setupDragAndDrop(dropZoneId, fileInputId) {
+        const dropZone = document.getElementById(dropZoneId);
+        const fileInput = document.getElementById(fileInputId);
+        const promptElement = dropZone.querySelector(".drop-zone__prompt");
+
+        dropZone.addEventListener("click", () => fileInput.click());
+
+        fileInput.addEventListener("change", () => {
+            if (fileInput.files.length) {
+                promptElement.innerHTML = "Selected: <b>" + fileInput.files[0].name + "</b> (" + (fileInput.files[0].size / 1024).toFixed(1) + " KB)";
+            }
+        });
+
+        dropZone.addEventListener("dragover", e => {
+            e.preventDefault();
+            dropZone.classList.add("drop-zone--over");
+        });
+
+        ["dragleave", "dragend"].forEach(type => {
+            dropZone.addEventListener(type, () => dropZone.classList.remove("drop-zone--over"));
+        });
+
+        dropZone.addEventListener("drop", e => {
+            e.preventDefault();
+            dropZone.classList.remove("drop-zone--over");
+            if (e.dataTransfer.files.length) {
+                fileInput.files = e.dataTransfer.files;
+                promptElement.innerHTML = "Selected: <b>" + e.dataTransfer.files[0].name + "</b> (" + (e.dataTransfer.files[0].size / 1024).toFixed(1) + " KB)";
+            }
+        });
+    }
+
+    setupUploadForm('upload_form_fw', 'bar_fw', 'progress_fw', 'status_fw');
+    setupUploadForm('upload_form_fs', 'bar_fs', 'progress_fs', 'status_fs');
+    setupDragAndDrop('drop_zone_fw', 'update_fw');
+    setupDragAndDrop('drop_zone_fs', 'update_fs');
+</script>
+</body>
+</html>
