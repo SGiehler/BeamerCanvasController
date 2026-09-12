@@ -355,6 +355,53 @@
         .alert-success { background: rgba(16, 185, 129, 0.15); color: var(--success); border: 1px solid var(--success); }
         .alert-error { background: rgba(239, 68, 68, 0.15); color: var(--danger); border: 1px solid var(--danger); }
 
+        /* Floating Sticky Toast (Zero page layout shift) */
+        .toast-container {
+            position: fixed;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 99999;
+            pointer-events: none;
+            display: flex;
+            justify-content: center;
+            width: auto;
+            max-width: 90vw;
+        }
+
+        .toast {
+            pointer-events: auto;
+            padding: 12px 24px;
+            border-radius: 9999px;
+            font-size: 0.9rem;
+            font-weight: 600;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6), 0 0 1px rgba(255, 255, 255, 0.3);
+            transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+            opacity: 0;
+            transform: translateY(-20px) scale(0.95);
+            display: none;
+            text-align: center;
+            letter-spacing: 0.2px;
+        }
+
+        .toast.show {
+            display: block;
+            opacity: 1;
+            transform: translateY(0) scale(1);
+        }
+
+        .toast-success {
+            background: #10b981;
+            color: #ffffff;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+        }
+
+        .toast-error {
+            background: #ef4444;
+            color: #ffffff;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+        }
+
         .table {
             width: 100%;
             border-collapse: collapse;
@@ -399,7 +446,9 @@
             <div style="font-size:0.75rem; margin-top:4px; opacity:0.85;">Check 12V/24V motor power supply and TMC2209 driver seating.</div>
         </div>
 
-        <div id="alertBox" class="alert-box"></div>
+        <div class="toast-container">
+            <div id="toast" class="toast"></div>
+        </div>
 
         <!-- HERO STATUS CARD -->
         <div class="card">
@@ -781,12 +830,16 @@
             };
         }
 
+        let toastTimer = null;
         function showAlert(msg, isError = false) {
-            const box = document.getElementById('alertBox');
-            box.textContent = msg;
-            box.className = 'alert-box ' + (isError ? 'alert-error' : 'alert-success');
-            box.style.display = 'block';
-            setTimeout(() => { box.style.display = 'none'; }, 4500);
+            const toast = document.getElementById('toast');
+            if (!toast) return;
+            toast.textContent = msg;
+            toast.className = 'toast ' + (isError ? 'toast-error' : 'toast-success') + ' show';
+            if (toastTimer) clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => {
+                toast.classList.remove('show');
+            }, 3000);
         }
 
         // --- Telemetry Updates ---
