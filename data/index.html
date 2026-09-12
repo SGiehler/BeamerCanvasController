@@ -1188,8 +1188,7 @@
 
             // 2. Draw Top & Bottom Shutter Blades
             const maxTravel = (activeConfig && activeConfig.mechanics) ? activeConfig.mechanics.max_travel : 180.0;
-            // 180mm = fully open (16:9, blade height 0). 0mm (homed) = maximally narrow/masked
-            const ratio = Math.min(Math.max((maxTravel - posMm) / maxTravel, 0.0), 1.0);
+            const ratio = Math.min(Math.max(posMm / maxTravel, 0.0), 1.0);
 
             // Blades close towards the center symmetrically
             const maxBladeH = screenH / 2;

@@ -156,10 +156,10 @@ void MqttManager::onMessage(char* topic, byte* payload, unsigned int length) {
     if (topicStr.endsWith("/set") || topicStr.endsWith("/move")) {
         if (msg.equalsIgnoreCase("OPEN")) {
             cmd.type = CMD_MOVE_POS;
-            cmd.value = cfg.maxTravelMm;
+            cmd.value = 0.0f;
         } else if (msg.equalsIgnoreCase("CLOSE")) {
             cmd.type = CMD_MOVE_POS;
-            cmd.value = 0.0f;
+            cmd.value = cfg.maxTravelMm;
         } else if (msg.equalsIgnoreCase("STOP")) {
             cmd.type = CMD_STOP;
         } else if (msg.equalsIgnoreCase("HOME")) {
@@ -182,10 +182,10 @@ void MqttManager::onMessage(char* topic, byte* payload, unsigned int length) {
             cmd.type = CMD_STOP;
         } else if (msg.equalsIgnoreCase("open")) {
             cmd.type = CMD_MOVE_POS;
-            cmd.value = cfg.maxTravelMm;
+            cmd.value = 0.0f;
         } else if (msg.equalsIgnoreCase("close")) {
             cmd.type = CMD_MOVE_POS;
-            cmd.value = 0.0f;
+            cmd.value = cfg.maxTravelMm;
         } else if (msg.startsWith("move:")) {
             cmd.type = CMD_MOVE_POS;
             cmd.value = msg.substring(5).toFloat();
@@ -307,8 +307,8 @@ void MqttManager::publishDiscovery() {
         doc["payload_open"] = "OPEN";
         doc["payload_close"] = "CLOSE";
         doc["payload_stop"] = "STOP";
-        doc["position_open"] = (int)roundf(cfg.maxTravelMm);
-        doc["position_closed"] = 0;
+        doc["position_open"] = 0;
+        doc["position_closed"] = (int)roundf(cfg.maxTravelMm);
         doc["availability_topic"] = baseTopic + "/availability";
 
         JsonObject dev = doc["device"].to<JsonObject>();
