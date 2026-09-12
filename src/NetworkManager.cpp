@@ -342,12 +342,17 @@ void NetworkManager::setupWebServer() {
             return;
         }
 
-        int axis = axisStr.toInt();
+        int axis = -1;
+        if (axisStr.equalsIgnoreCase("X") || axisStr == "0") axis = 0;
+        else if (axisStr.equalsIgnoreCase("Y") || axisStr == "1") axis = 1;
+        else if (axisStr.equalsIgnoreCase("Z") || axisStr == "2") axis = 2;
+        else if (axisStr.equalsIgnoreCase("A") || axisStr == "3") axis = 3;
+
         int32_t steps = stepsStr.toInt();
         uint32_t speed = (speedStr.length() > 0) ? speedStr.toInt() : 0;
 
-        if (axis < 0 || axis > 3) {
-            request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"Invalid axis (must be 0-3)\"}");
+        if (axis < 0) {
+            request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"Invalid axis (must be X, Y, Z, A or 0-3)\"}");
             return;
         }
 
@@ -362,7 +367,9 @@ void NetworkManager::setupWebServer() {
         }
 
         if (motion.jogAxis(axis, steps, speed)) {
-            request->send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Jog command dispatched\"}");
+            char resp[96];
+            snprintf(resp, sizeof(resp), "{\"status\":\"ok\",\"message\":\"Jogging Axis %s (%d steps)\"}", getAxisName(axis), (int)steps);
+            request->send(200, "application/json", resp);
         } else {
             request->send(503, "application/json", "{\"status\":\"error\",\"message\":\"Failed to queue jog command (busy or queue full)\"}");
         }

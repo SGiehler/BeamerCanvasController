@@ -114,17 +114,17 @@ void MotionController::setupHardware() {
             uint8_t ver = _drivers[i]->version();
             if (ver == 0x21) {
                 driverOk = true;
-                Serial.printf("[TMC2209] Axis %d (Addr 0x%02X) verified OK on attempt %d\n",
-                              i, _axes[i].uartAddress, attempt + 1);
+                Serial.printf("[TMC2209] Axis %s (Addr 0x%02X) verified OK on attempt %d\n",
+                              getAxisName(i), _axes[i].uartAddress, attempt + 1);
             } else {
-                Serial.printf("[TMC2209] Axis %d (Addr 0x%02X) version read: 0x%02X (attempt %d)\n",
-                              i, _axes[i].uartAddress, ver, attempt + 1);
+                Serial.printf("[TMC2209] Axis %s (Addr 0x%02X) version read: 0x%02X (attempt %d)\n",
+                              getAxisName(i), _axes[i].uartAddress, ver, attempt + 1);
                 delay(30);
             }
         }
         if (!driverOk) {
             allDriversOk = false;
-            Serial.printf("[MotionController] ERROR: Driver %d failed initialization (version != 0x21)!\n", i);
+            Serial.printf("[MotionController] ERROR: Driver Axis %s failed initialization (version != 0x21)!\n", getAxisName(i));
         }
         delay(20);
     }
@@ -351,8 +351,8 @@ void MotionController::processHomingTravel() {
                 // Immediate microstep stop for this specific axis
                 _steppers[i]->forceStopAndNewPosition(0);
                 _axisStalled[i] = true;
-                Serial.printf("[Homing] Axis %d reached mechanical stop (DIAG HIGH for %d ms), latched stalled.\n",
-                              i, DIAG_DEBOUNCE_CYCLES);
+                Serial.printf("[Homing] Axis %s reached mechanical stop (DIAG HIGH for %d ms), latched stalled.\n",
+                              getAxisName(i), DIAG_DEBOUNCE_CYCLES);
             }
         } else {
             _diagFilterCount[i] = 0;
@@ -539,7 +539,7 @@ void MotionController::executeJog(int axis, int32_t steps, uint32_t speed) {
 
     _steppers[axis]->move(steps);
     _phaseStartTime = millis();
-    Serial.printf("[MotionController] Jogging axis %d: %d steps at %u Hz\n", axis, steps, jogSpeed);
+    Serial.printf("[MotionController] Jogging axis %s: %d steps at %u Hz\n", getAxisName(axis), steps, jogSpeed);
 }
 
 void MotionController::moveToPosition(float positionMm) {
@@ -626,8 +626,8 @@ void MotionController::processMovement() {
                 _diagFilterCount[i]++;
                 if (_diagFilterCount[i] >= DIAG_DEBOUNCE_CYCLES) {
                     // COLLISION DETECTED!
-                    Serial.printf("[MotionController] COLLISION DETECTED on Axis %d (DIAG HIGH for %d ms)! Emergency stop!\n",
-                                  i, DIAG_DEBOUNCE_CYCLES);
+                    Serial.printf("[MotionController] COLLISION DETECTED on Axis %s (DIAG HIGH for %d ms)! Emergency stop!\n",
+                                  getAxisName(i), DIAG_DEBOUNCE_CYCLES);
 
                     // Stop all axes immediately
                     for (int j = 0; j < 4; j++) {
@@ -642,7 +642,7 @@ void MotionController::processMovement() {
                         _targetPositionMm = _currentPositionMm;
                         _activePreset = "";
                         _state = STATE_ERROR;
-                        _errorString = String("STALL_COLLISION_DETECTED: Axis ") + String(i);
+                        _errorString = String("STALL_COLLISION_DETECTED: Axis ") + getAxisName(i);
                         xSemaphoreGive(_telemetryMutex);
                     }
 

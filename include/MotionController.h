@@ -49,6 +49,12 @@ struct AxisHardware {
     uint8_t uartAddress;
 };
 
+inline const char* getAxisName(int idx) {
+    static const char* names[4] = {"X", "Y", "Z", "A"};
+    if (idx >= 0 && idx < 4) return names[idx];
+    return "?";
+}
+
 struct MotionTelemetry {
     float currentPosition;
     float targetPosition;

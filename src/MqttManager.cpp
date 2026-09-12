@@ -195,20 +195,29 @@ void MqttManager::onMessage(char* topic, byte* payload, unsigned int length) {
             // Format: jog:<axis>:<steps>[:<speed>]
             int firstColon = msg.indexOf(':', 4);
             if (firstColon > 0) {
-                int axis = msg.substring(4, firstColon).toInt();
-                int secondColon = msg.indexOf(':', firstColon + 1);
-                int32_t steps = 0;
-                uint32_t speed = 0;
-                if (secondColon > 0) {
-                    steps = msg.substring(firstColon + 1, secondColon).toInt();
-                    speed = msg.substring(secondColon + 1).toInt();
-                } else {
-                    steps = msg.substring(firstColon + 1).toInt();
+                String axisPart = msg.substring(4, firstColon);
+                axisPart.trim();
+                int axis = -1;
+                if (axisPart.equalsIgnoreCase("X") || axisPart == "0") axis = 0;
+                else if (axisPart.equalsIgnoreCase("Y") || axisPart == "1") axis = 1;
+                else if (axisPart.equalsIgnoreCase("Z") || axisPart == "2") axis = 2;
+                else if (axisPart.equalsIgnoreCase("A") || axisPart == "3") axis = 3;
+
+                if (axis >= 0) {
+                    int secondColon = msg.indexOf(':', firstColon + 1);
+                    int32_t steps = 0;
+                    uint32_t speed = 0;
+                    if (secondColon > 0) {
+                        steps = msg.substring(firstColon + 1, secondColon).toInt();
+                        speed = msg.substring(secondColon + 1).toInt();
+                    } else {
+                        steps = msg.substring(firstColon + 1).toInt();
+                    }
+                    cmd.type = CMD_JOG;
+                    cmd.axisIndex = axis;
+                    cmd.steps = steps;
+                    cmd.speed = speed;
                 }
-                cmd.type = CMD_JOG;
-                cmd.axisIndex = axis;
-                cmd.steps = steps;
-                cmd.speed = speed;
             }
         }
     }
