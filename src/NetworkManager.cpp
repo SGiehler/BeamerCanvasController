@@ -1,0 +1,434 @@
+#include "NetworkManager.h"
+#include <ESPmDNS.h>
+#include <AsyncJson.h>
+#define ELEGANTOTA_USE_ASYNC_WEBSERVER 1
+#include <ElegantOTA.h>
+
+#ifndef FIRMWARE_VERSION
+#define FIRMWARE_VERSION "2.0.0"
+#endif
+
+#define RTC_DOUBLE_RESET_MAGIC 0xBEA05E77
+RTC_DATA_ATTR uint32_t rtcMagic = 0;
+RTC_DATA_ATTR uint32_t rtcResetCount = 0;
+
+NetworkManager networkManager;
+
+NetworkManager::NetworkManager() :
+    _server(80),
+    _ws("/ws"),
+    _commandQueue(nullptr),
+    _isApMode(false),
+    _forceApMode(false),
+    _lastBroadcast(0),
+    _bootTime(0),
+    _resetMarkerCleared(false),
+    _shouldRestart(false),
+    _restartTime(0)
+{}
+
+void NetworkManager::checkDoubleReset() {
+    if (rtcMagic == RTC_DOUBLE_RESET_MAGIC) {
+        rtcResetCount++;
+        if (rtcResetCount >= 2) {
+            Serial.println("[NetworkManager] Quick double-reset detected! Forcing AP recovery mode.");
+            _forceApMode = true;
+            rtcMagic = 0;
+            rtcResetCount = 0;
+            _resetMarkerCleared = true;
+            return;
+        }
+    } else {
+        rtcMagic = RTC_DOUBLE_RESET_MAGIC;
+        rtcResetCount = 1;
+    }
+}
+
+void NetworkManager::begin(QueueHandle_t cmdQueue) {
+    _commandQueue = cmdQueue;
+    _bootTime = millis();
+
+    // Check for double-reset AP recovery without blocking boot
+    checkDoubleReset();
+
+    // Mount LittleFS
+    if (!LittleFS.begin(true)) {
+        Serial.println("[NetworkManager] LittleFS Mount Failed!");
+    } else {
+        Serial.println("[NetworkManager] LittleFS Mounted successfully.");
+    }
+
+    // Connect to WiFi or initialize AP
+    connectWiFi();
+
+    // Setup WebSockets and WebServer
+    setupWebSocket();
+    setupWebServer();
+
+    // Start ElegantOTA
+    ElegantOTA.begin(&_server);
+
+    // Start Server
+    _server.begin();
+    Serial.println("[NetworkManager] HTTP & WebSocket Server started on port 80.");
+}
+
+void NetworkManager::connectWiFi() {
+    DeviceConfig cfg = configManager.getConfig();
+
+    if (_forceApMode) {
+        Serial.println("[NetworkManager] Starting forced recovery AP...");
+        WiFi.mode(WIFI_AP);
+        WiFi.softAP("BeamerShutter-Recovery", "12345678");
+        _isApMode = true;
+        Serial.print("[NetworkManager] Recovery AP IP: ");
+        Serial.println(WiFi.softAPIP());
+        return;
+    }
+
+    if (cfg.wifiSsid.length() > 0) {
+        Serial.printf("[NetworkManager] Connecting to WiFi SSID: %s\n", cfg.wifiSsid.c_str());
+        WiFi.mode(WIFI_STA);
+        WiFi.setHostname(cfg.deviceName.c_str());
+        WiFi.begin(cfg.wifiSsid.c_str(), cfg.wifiPassword.c_str());
+
+        unsigned long startAttempt = millis();
+        while (WiFi.status() != WL_CONNECTED && millis() - startAttempt < 10000) {
+            delay(250);
+            Serial.print(".");
+        }
+        Serial.println();
+
+        if (WiFi.status() == WL_CONNECTED) {
+            _isApMode = false;
+            Serial.print("[NetworkManager] WiFi connected! Local IP: ");
+            Serial.println(WiFi.localIP());
+
+            if (MDNS.begin("beamershutter")) {
+                MDNS.addService("http", "tcp", 80);
+                Serial.println("[NetworkManager] mDNS responder started: http://beamershutter.local");
+            }
+            return;
+        } else {
+            Serial.println("[NetworkManager] WiFi connection timeout. Falling back to AP mode.");
+        }
+    }
+
+    // Fallback to SoftAP
+    WiFi.mode(WIFI_AP);
+    String apName = cfg.deviceName + "-Setup";
+    WiFi.softAP(apName.c_str(), cfg.apPassword.c_str());
+    _isApMode = true;
+    Serial.printf("[NetworkManager] SoftAP '%s' started. IP: ", apName.c_str());
+    Serial.println(WiFi.softAPIP());
+}
+
+String NetworkManager::getIpAddress() const {
+    if (_isApMode) {
+        return WiFi.softAPIP().toString();
+    }
+    return WiFi.localIP().toString();
+}
+
+void NetworkManager::setupWebSocket() {
+    _ws.onEvent([this](AsyncWebSocket *server, AsyncWebSocketClient *client, AwsEventType type, void *arg, uint8_t *data, size_t len) {
+        this->onWsEvent(server, client, type, arg, data, len);
+    });
+    _server.addHandler(&_ws);
+}
+
+void NetworkManager::onWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client, AwsEventType type, void *arg, uint8_t *data, size_t len) {
+    switch (type) {
+        case WS_EVT_CONNECT:
+            Serial.printf("[WS] Client #%u connected from %s\n", client->id(), client->remoteIP().toString().c_str());
+            // Immediately send current state to newly connected client
+            broadcastTelemetry(motion.getTelemetry());
+            break;
+        case WS_EVT_DISCONNECT:
+            Serial.printf("[WS] Client #%u disconnected\n", client->id());
+            break;
+        case WS_EVT_DATA:
+            handleWsMessage(arg, data, len, client);
+            break;
+        case WS_EVT_PONG:
+        case WS_EVT_ERROR:
+            break;
+    }
+}
+
+void NetworkManager::handleWsMessage(void *arg, uint8_t *data, size_t len, AsyncWebSocketClient *client) {
+    AwsFrameInfo *info = (AwsFrameInfo*)arg;
+    if (info->final && info->index == 0 && info->len == len && info->opcode == WS_TEXT) {
+        data[len] = 0;
+        String msg = (char*)data;
+
+        JsonDocument doc;
+        DeserializationError err = deserializeJson(doc, msg);
+        if (err) return;
+
+        if (doc["cmd"].is<const char*>()) {
+            String cmd = doc["cmd"].as<String>();
+            if (cmd.equalsIgnoreCase("home")) {
+                MotionCommand mc = {CMD_HOME, 0.0f, ""};
+                if (_commandQueue) xQueueSend(_commandQueue, &mc, 0);
+            } else if (cmd.equalsIgnoreCase("move")) {
+                if (doc["pos"].is<float>()) {
+                    MotionCommand mc = {CMD_MOVE_POS, doc["pos"].as<float>(), ""};
+                    if (_commandQueue) xQueueSend(_commandQueue, &mc, 0);
+                }
+            } else if (cmd.equalsIgnoreCase("preset")) {
+                if (doc["name"].is<const char*>()) {
+                    MotionCommand mc = {CMD_MOVE_PRESET, 0.0f, ""};
+                    strncpy(mc.preset, doc["name"].as<const char*>(), sizeof(mc.preset) - 1);
+                    if (_commandQueue) xQueueSend(_commandQueue, &mc, 0);
+                }
+            } else if (cmd.equalsIgnoreCase("stop")) {
+                MotionCommand mc = {CMD_STOP, 0.0f, ""};
+                if (_commandQueue) xQueueSend(_commandQueue, &mc, 0);
+            }
+        }
+    }
+}
+
+void NetworkManager::broadcastTelemetry(const MotionTelemetry& t) {
+    if (_ws.count() == 0) return;
+
+    JsonDocument doc;
+    doc["type"] = "telemetry";
+    doc["position"] = t.currentPosition;
+    doc["target"] = t.targetPosition;
+    doc["homed"] = t.homed;
+    doc["moving"] = t.moving;
+    doc["state"] = t.stateString;
+    doc["preset"] = t.activePreset;
+    doc["error"] = t.errorString;
+
+    JsonArray sgArr = doc["sg"].to<JsonArray>();
+    JsonArray diagArr = doc["diag"].to<JsonArray>();
+    for (int i = 0; i < 4; i++) {
+        sgArr.add(t.sgValues[i]);
+        diagArr.add(t.diagStates[i]);
+    }
+
+    doc["rssi"] = WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0;
+    doc["ip"] = getIpAddress();
+
+    String json;
+    serializeJson(doc, json);
+    _ws.textAll(json);
+}
+
+void NetworkManager::setupWebServer() {
+    // Serve WebUI from LittleFS
+    _server.on("/", HTTP_GET, [](AsyncWebServerRequest *request) {
+        if (LittleFS.exists("/index.html")) {
+            request->send(LittleFS, "/index.html", "text/html");
+        } else {
+            request->send(200, "text/html",
+                "<!DOCTYPE html><html><head><title>BeamerShutter</title></head>"
+                "<body style='background:#121212;color:#eee;font-family:sans-serif;padding:2rem;text-align:center;'>"
+                "<h1>BeamerShutter v2</h1>"
+                "<p>Filesystem image not found. Please upload LittleFS image via <a href='/update' style='color:#4ecdc4'>OTA Update</a>.</p>"
+                "</body></html>");
+        }
+    });
+
+    // API Status
+    _server.on("/api/status", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        MotionTelemetry t = motion.getTelemetry();
+        JsonDocument doc;
+
+        doc["firmware_version"] = FIRMWARE_VERSION;
+        doc["position"] = t.currentPosition;
+        doc["target"] = t.targetPosition;
+        doc["homed"] = t.homed;
+        doc["moving"] = t.moving;
+        doc["state"] = t.stateString;
+        doc["preset"] = t.activePreset;
+        doc["error"] = t.errorString;
+        doc["uptime_sec"] = millis() / 1000;
+        doc["wifi_rssi"] = (WiFi.status() == WL_CONNECTED) ? WiFi.RSSI() : 0;
+        doc["ip"] = getIpAddress();
+        doc["ap_mode"] = _isApMode;
+        doc["forced_ap"] = _forceApMode;
+
+        JsonArray sgArr = doc["sg_values"].to<JsonArray>();
+        JsonArray diagArr = doc["diag_states"].to<JsonArray>();
+        for (int i = 0; i < 4; i++) {
+            sgArr.add(t.sgValues[i]);
+            diagArr.add(t.diagStates[i]);
+        }
+
+        JsonArray psArr = doc["presets"].to<JsonArray>();
+        auto presets = configManager.getPresets();
+        for (const auto& p : presets) {
+            JsonObject obj = psArr.add<JsonObject>();
+            obj["name"] = p.name;
+            obj["pos"] = p.position;
+        }
+
+        String response;
+        serializeJson(doc, response);
+        request->send(200, "application/json", response);
+    });
+
+    // API Home
+    _server.on("/api/home", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        MotionCommand cmd = {CMD_HOME, 0.0f, ""};
+        if (_commandQueue) xQueueSend(_commandQueue, &cmd, 0);
+        request->send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Homing initiated\"}");
+    });
+
+    // API Stop
+    _server.on("/api/stop", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        MotionCommand cmd = {CMD_STOP, 0.0f, ""};
+        if (_commandQueue) xQueueSend(_commandQueue, &cmd, 0);
+        request->send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Motion stopped\"}");
+    });
+
+    // API Move (via Query, Form, or JSON)
+    _server.on("/api/move", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        MotionCommand cmd = {CMD_NONE, 0.0f, ""};
+        if (request->hasParam("pos", true)) {
+            cmd.type = CMD_MOVE_POS;
+            cmd.value = request->getParam("pos", true)->value().toFloat();
+        } else if (request->hasParam("pos")) {
+            cmd.type = CMD_MOVE_POS;
+            cmd.value = request->getParam("pos")->value().toFloat();
+        } else if (request->hasParam("preset", true)) {
+            cmd.type = CMD_MOVE_PRESET;
+            strncpy(cmd.preset, request->getParam("preset", true)->value().c_str(), sizeof(cmd.preset) - 1);
+        } else if (request->hasParam("preset")) {
+            cmd.type = CMD_MOVE_PRESET;
+            strncpy(cmd.preset, request->getParam("preset")->value().c_str(), sizeof(cmd.preset) - 1);
+        } else if (request->hasParam("name", true)) {
+            cmd.type = CMD_MOVE_PRESET;
+            strncpy(cmd.preset, request->getParam("name", true)->value().c_str(), sizeof(cmd.preset) - 1);
+        } else if (request->hasParam("name")) {
+            cmd.type = CMD_MOVE_PRESET;
+            strncpy(cmd.preset, request->getParam("name")->value().c_str(), sizeof(cmd.preset) - 1);
+        }
+
+        if (cmd.type != CMD_NONE && _commandQueue) {
+            xQueueSend(_commandQueue, &cmd, 0);
+            request->send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Move command dispatched\"}");
+        } else {
+            request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"Missing pos or preset parameter\"}");
+        }
+    });
+
+    // API Config Export (Download as JSON file)
+    _server.on("/api/config/export", HTTP_GET, [](AsyncWebServerRequest *request) {
+        String json = configManager.exportJson();
+        AsyncWebServerResponse *response = request->beginResponse(200, "application/json", json);
+        response->addHeader("Content-Disposition", "attachment; filename=\"beamershutter-config.json\"");
+        request->send(response);
+    });
+
+    // API Config GET
+    _server.on("/api/config", HTTP_GET, [](AsyncWebServerRequest *request) {
+        String json = configManager.exportJson();
+        request->send(200, "application/json", json);
+    });
+
+    // API Config POST & /api/config/import (Import / Update JSON)
+    auto handleConfigImport = [this](AsyncWebServerRequest *request, JsonVariant &json) {
+        String jsonStr;
+        serializeJson(json, jsonStr);
+        String err;
+        if (configManager.importJson(jsonStr, err)) {
+            MotionCommand cmd = {CMD_RELOAD_CONFIG, 0.0f, ""};
+            if (_commandQueue) xQueueSend(_commandQueue, &cmd, 0);
+            request->send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Configuration saved\"}");
+        } else {
+            request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"" + err + "\"}");
+        }
+    };
+
+    _server.addHandler(new AsyncCallbackJsonWebHandler("/api/config", handleConfigImport));
+    _server.addHandler(new AsyncCallbackJsonWebHandler("/api/config/import", handleConfigImport));
+
+    // API Presets GET
+    _server.on("/api/presets", HTTP_GET, [](AsyncWebServerRequest *request) {
+        auto presets = configManager.getPresets();
+        JsonDocument doc;
+        JsonArray arr = doc.to<JsonArray>();
+        for (const auto& p : presets) {
+            JsonObject obj = arr.add<JsonObject>();
+            obj["name"] = p.name;
+            obj["pos"] = p.position;
+        }
+        String resp;
+        serializeJson(doc, resp);
+        request->send(200, "application/json", resp);
+    });
+
+    // API Presets POST (Add or Update)
+    _server.on("/api/presets", HTTP_POST, [](AsyncWebServerRequest *request) {
+        if (request->hasParam("name", true) && request->hasParam("pos", true)) {
+            String name = request->getParam("name", true)->value();
+            float pos = request->getParam("pos", true)->value().toFloat();
+            if (configManager.addOrUpdatePreset(name, pos)) {
+                request->send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Preset saved\"}");
+                return;
+            }
+        }
+        request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"Missing name or pos\"}");
+    });
+
+    // API Presets DELETE
+    _server.on("/api/presets/delete", HTTP_POST, [](AsyncWebServerRequest *request) {
+        if (request->hasParam("name", true)) {
+            String name = request->getParam("name", true)->value();
+            if (configManager.deletePreset(name)) {
+                request->send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Preset deleted\"}");
+                return;
+            }
+        }
+        request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"Preset not found or missing name\"}");
+    });
+
+    // API Factory Reset
+    _server.on("/api/factory_reset", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        configManager.factoryReset();
+        request->send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Factory reset complete. Restarting...\"}");
+        _shouldRestart = true;
+        _restartTime = millis() + 1000;
+    });
+
+    // API Restart
+    _server.on("/api/restart", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        request->send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Restarting device...\"}");
+        _shouldRestart = true;
+        _restartTime = millis() + 1000;
+    });
+}
+
+void NetworkManager::loop() {
+    _ws.cleanupClients();
+    ElegantOTA.loop();
+
+    // Clear double-reset RTC marker after 4 seconds of stable uptime
+    if (!_resetMarkerCleared && millis() - _bootTime > 4000) {
+        rtcMagic = 0;
+        rtcResetCount = 0;
+        _resetMarkerCleared = true;
+    }
+
+    // Handle scheduled restarts
+    if (_shouldRestart && millis() >= _restartTime) {
+        Serial.println("[NetworkManager] Restarting now...");
+        delay(100);
+        ESP.restart();
+    }
+
+    // Periodic telemetry WebSocket broadcast
+    unsigned long now = millis();
+    MotionTelemetry t = motion.getTelemetry();
+    unsigned long interval = t.moving ? 100 : 500; // High rate during motion, lower rate during idle
+
+    if (now - _lastBroadcast >= interval) {
+        _lastBroadcast = now;
+        broadcastTelemetry(t);
+    }
+}

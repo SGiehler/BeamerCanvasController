@@ -1,0 +1,42 @@
+#ifndef MQTT_MANAGER_H
+#define MQTT_MANAGER_H
+
+#include <Arduino.h>
+#include <WiFi.h>
+#include <PubSubClient.h>
+#include "ConfigManager.h"
+#include "Commands.h"
+#include "MotionController.h"
+
+class MqttManager {
+public:
+    MqttManager();
+    void begin(QueueHandle_t cmdQueue);
+    void loop();
+
+    void publishStatus(bool force = false);
+    bool isConnected();
+
+private:
+    void connect();
+    void publishDiscovery();
+    void onMessage(char* topic, byte* payload, unsigned int length);
+
+    WiFiClient _wifiClient;
+    PubSubClient _client;
+    QueueHandle_t _commandQueue;
+
+    unsigned long _lastReconnectAttempt;
+    unsigned long _lastHeartbeat;
+    unsigned long _lastPublishTime;
+    float _lastPublishedPosition;
+    bool _lastPublishedHomed;
+    bool _lastPublishedMoving;
+    String _lastPublishedState;
+    String _lastPublishedError;
+    String _lastPublishedPreset;
+};
+
+extern MqttManager mqttManager;
+
+#endif // MQTT_MANAGER_H

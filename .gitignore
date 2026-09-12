@@ -1,0 +1,8 @@
+.pio
+.vscode
+.idea
+*.bin
+*.elf
+*.csv.bak
+__pycache__/
+*.pyc

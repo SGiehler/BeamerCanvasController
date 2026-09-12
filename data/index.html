@@ -1,0 +1,1213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BeamerShutter v2</title>
+    <style>
+        :root {
+            --bg-primary: #0f111a;
+            --bg-card: #1a1d2e;
+            --bg-card-sub: #131625;
+            --border: #282c44;
+            --accent: #4e7dfc;
+            --accent-hover: #3d6ae8;
+            --text-main: #f0f2f8;
+            --text-sub: #8d94ab;
+            --success: #10b981;
+            --warning: #f59e0b;
+            --danger: #ef4444;
+            --radius: 8px;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background-color: var(--bg-primary);
+            color: var(--text-main);
+            padding: 20px;
+            min-height: 100vh;
+        }
+
+        .container {
+            max-width: 960px;
+            margin: 0 auto;
+        }
+
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 24px;
+            padding-bottom: 16px;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .header-title h1 {
+            font-size: 1.6rem;
+            font-weight: 700;
+            letter-spacing: -0.5px;
+            color: var(--text-main);
+        }
+
+        .header-title .version {
+            font-size: 0.75rem;
+            color: var(--text-sub);
+            font-weight: 400;
+        }
+
+        .header-badges {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+        }
+
+        .badge {
+            font-size: 0.75rem;
+            font-weight: 600;
+            padding: 4px 10px;
+            border-radius: 999px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .badge-online { background: rgba(16, 185, 129, 0.2); color: var(--success); border: 1px solid var(--success); }
+        .badge-offline { background: rgba(239, 68, 68, 0.2); color: var(--danger); border: 1px solid var(--danger); }
+        .badge-homed { background: rgba(78, 125, 252, 0.2); color: var(--accent); border: 1px solid var(--accent); }
+        .badge-unhomed { background: rgba(245, 158, 11, 0.2); color: var(--warning); border: 1px solid var(--warning); }
+        .badge-state { background: var(--bg-card-sub); color: var(--text-main); border: 1px solid var(--border); }
+
+        .card {
+            background-color: var(--bg-card);
+            border-radius: var(--radius);
+            padding: 20px;
+            margin-bottom: 20px;
+            border: 1px solid var(--border);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+        }
+
+        .card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 16px;
+        }
+
+        .card-title {
+            font-size: 1rem;
+            font-weight: 600;
+            color: var(--text-sub);
+            text-transform: uppercase;
+            letter-spacing: 0.8px;
+        }
+
+        .status-hero {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+            align-items: center;
+        }
+
+        .hero-metrics {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 12px;
+        }
+
+        .metric-box {
+            background: var(--bg-card-sub);
+            padding: 14px;
+            border-radius: var(--radius);
+            border: 1px solid var(--border);
+            text-align: center;
+        }
+
+        .metric-val {
+            font-size: 1.8rem;
+            font-weight: 700;
+            color: var(--text-main);
+            font-variant-numeric: tabular-nums;
+        }
+
+        .metric-label {
+            font-size: 0.75rem;
+            color: var(--text-sub);
+            margin-top: 4px;
+            text-transform: uppercase;
+        }
+
+        .screen-canvas-box {
+            text-align: center;
+        }
+
+        #screenCanvas {
+            background: #000;
+            border-radius: var(--radius);
+            border: 2px solid #333;
+            max-width: 100%;
+            height: auto;
+        }
+
+        .controls-grid {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 16px;
+        }
+
+        .btn-row {
+            display: flex;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+
+        .btn {
+            font-family: inherit;
+            font-size: 0.875rem;
+            font-weight: 600;
+            padding: 10px 18px;
+            border-radius: var(--radius);
+            border: none;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+        }
+
+        .btn-primary { background: var(--accent); color: #fff; }
+        .btn-primary:hover { background: var(--accent-hover); }
+        .btn-danger { background: var(--danger); color: #fff; }
+        .btn-danger:hover { background: #dc2626; }
+        .btn-secondary { background: var(--bg-card-sub); color: var(--text-main); border: 1px solid var(--border); }
+        .btn-secondary:hover { background: var(--border); }
+        .btn-secondary.active { border-color: var(--accent); color: var(--accent); background: rgba(78, 125, 252, 0.1); }
+        .btn-sm { padding: 6px 12px; font-size: 0.75rem; }
+
+        .slider-row {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            margin-top: 12px;
+        }
+
+        .slider-row input[type="range"] {
+            flex: 1;
+            accent-color: var(--accent);
+            height: 6px;
+            cursor: pointer;
+        }
+
+        .slider-row input[type="number"] {
+            width: 80px;
+            padding: 8px;
+            border-radius: var(--radius);
+            border: 1px solid var(--border);
+            background: var(--bg-card-sub);
+            color: var(--text-main);
+            font-size: 1rem;
+            text-align: center;
+        }
+
+        .diag-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 12px;
+        }
+
+        .diag-card {
+            background: var(--bg-card-sub);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 14px;
+            text-align: center;
+        }
+
+        .diag-card h3 {
+            font-size: 0.8rem;
+            color: var(--text-sub);
+            margin-bottom: 8px;
+        }
+
+        .diag-val {
+            font-size: 1.4rem;
+            font-weight: 700;
+            color: var(--warning);
+            font-family: monospace;
+        }
+
+        .diag-pin {
+            display: inline-block;
+            margin-top: 8px;
+            padding: 3px 8px;
+            border-radius: 4px;
+            font-size: 0.7rem;
+            font-weight: 600;
+        }
+
+        .diag-pin.ok { background: rgba(16, 185, 129, 0.2); color: var(--success); }
+        .diag-pin.triggered { background: rgba(239, 68, 68, 0.2); color: var(--danger); }
+
+        .diag-stats {
+            font-size: 0.65rem;
+            color: var(--text-sub);
+            margin-top: 6px;
+        }
+
+        #sgChart {
+            width: 100%;
+            height: 140px;
+            background: #000;
+            border-radius: var(--radius);
+            border: 1px solid var(--border);
+            margin-top: 14px;
+        }
+
+        .tabs {
+            display: flex;
+            gap: 8px;
+            border-bottom: 1px solid var(--border);
+            margin-bottom: 16px;
+        }
+
+        .tab-btn {
+            background: transparent;
+            border: none;
+            color: var(--text-sub);
+            font-size: 0.9rem;
+            font-weight: 600;
+            padding: 8px 16px;
+            cursor: pointer;
+            border-bottom: 2px solid transparent;
+            transition: all 0.2s;
+        }
+
+        .tab-btn.active {
+            color: var(--accent);
+            border-bottom-color: var(--accent);
+        }
+
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+
+        .form-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 16px;
+            margin-bottom: 16px;
+        }
+
+        .form-group {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .form-group label {
+            font-size: 0.75rem;
+            color: var(--text-sub);
+            font-weight: 600;
+            text-transform: uppercase;
+        }
+
+        .form-group input, .form-group select {
+            background: var(--bg-card-sub);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 10px;
+            color: var(--text-main);
+            font-size: 0.9rem;
+        }
+
+        .form-group input:focus, .form-group select:focus {
+            outline: none;
+            border-color: var(--accent);
+        }
+
+        .switch-row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 0.85rem;
+            margin-top: 10px;
+            cursor: pointer;
+        }
+
+        .switch-row input[type="checkbox"] {
+            accent-color: var(--accent);
+            width: 18px;
+            height: 18px;
+        }
+
+        .alert-box {
+            padding: 12px 16px;
+            border-radius: var(--radius);
+            font-size: 0.85rem;
+            margin-bottom: 16px;
+            display: none;
+        }
+
+        .alert-success { background: rgba(16, 185, 129, 0.15); color: var(--success); border: 1px solid var(--success); }
+        .alert-error { background: rgba(239, 68, 68, 0.15); color: var(--danger); border: 1px solid var(--danger); }
+
+        .table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.85rem;
+            margin-bottom: 16px;
+        }
+
+        .table th, .table td {
+            padding: 10px;
+            text-align: left;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .table th {
+            color: var(--text-sub);
+            text-transform: uppercase;
+            font-size: 0.75rem;
+        }
+
+        @media (max-width: 768px) {
+            .status-hero { grid-template-columns: 1fr; }
+            .diag-grid { grid-template-columns: repeat(2, 1fr); }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <div class="header-title">
+                <h1>BeamerShutter v2</h1>
+                <div class="version">4-Axis ESP32 Controller &bull; <span id="fwVer">UI_VERSION_PLACEHOLDER</span></div>
+            </div>
+            <div class="header-badges">
+                <span class="badge badge-offline" id="badgeConn">Offline</span>
+                <span class="badge badge-unhomed" id="badgeHomed">Not Homed</span>
+                <span class="badge badge-state" id="badgeState">IDLE</span>
+            </div>
+        </header>
+
+        <div id="alertBox" class="alert-box"></div>
+
+        <!-- HERO STATUS CARD -->
+        <div class="card">
+            <div class="card-header">
+                <span class="card-title">Live Status</span>
+                <span style="font-size:0.8rem; color:var(--text-sub)" id="ipAddress">IP: --</span>
+            </div>
+            <div class="status-hero">
+                <div class="hero-metrics">
+                    <div class="metric-box">
+                        <div class="metric-val" id="valPos">0.0</div>
+                        <div class="metric-label">Current (mm)</div>
+                    </div>
+                    <div class="metric-box">
+                        <div class="metric-val" id="valTarget">0.0</div>
+                        <div class="metric-label">Target (mm)</div>
+                    </div>
+                    <div class="metric-box">
+                        <div class="metric-val" id="valPreset">--</div>
+                        <div class="metric-label">Preset</div>
+                    </div>
+                    <div class="metric-box">
+                        <div class="metric-val" id="valRssi">--</div>
+                        <div class="metric-label">WiFi RSSI</div>
+                    </div>
+                </div>
+                <div class="screen-canvas-box">
+                    <canvas id="screenCanvas" width="300" height="170"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <!-- MOTION CONTROLS CARD -->
+        <div class="card">
+            <div class="card-header">
+                <span class="card-title">Motion Controls</span>
+            </div>
+            <div class="controls-grid">
+                <div class="btn-row">
+                    <button class="btn btn-primary" id="btnHome" onclick="triggerHome()">
+                        <span id="homeSpinner"></span> Home All (Auto-Square)
+                    </button>
+                    <button class="btn btn-danger" onclick="triggerStop()">Emergency Stop</button>
+                </div>
+
+                <div>
+                    <label style="font-size:0.75rem; color:var(--text-sub); text-transform:uppercase; font-weight:600; display:block; margin-bottom:8px;">Presets</label>
+                    <div class="btn-row" id="presetButtons">
+                        <span style="color:var(--text-sub); font-size:0.85rem;">Loading presets...</span>
+                    </div>
+                </div>
+
+                <div class="slider-row">
+                    <input type="range" id="posSlider" min="0" max="180" step="0.5" value="0" oninput="onSliderInput(this.value)">
+                    <input type="number" id="posInput" min="0" max="180" step="0.5" value="0" onchange="onNumberInput(this.value)">
+                    <button class="btn btn-primary" onclick="triggerMove()">Move</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- TMC2209 DIAGNOSTICS CARD -->
+        <div class="card">
+            <div class="card-header">
+                <span class="card-title">TMC2209 Diagnostics &amp; StallGuard</span>
+                <button class="btn btn-secondary btn-sm" onclick="resetSGStats()">Reset Stats</button>
+            </div>
+            <div class="diag-grid">
+                <div class="diag-card">
+                    <h3>Top Left (X)</h3>
+                    <div class="diag-val" id="sgValX">--</div>
+                    <div class="diag-pin ok" id="diagPinX">DIAG: OK</div>
+                    <div class="diag-stats" id="sgStatsX">Min: -- | Max: --</div>
+                </div>
+                <div class="diag-card">
+                    <h3>Top Right (Y)</h3>
+                    <div class="diag-val" id="sgValY">--</div>
+                    <div class="diag-pin ok" id="diagPinY">DIAG: OK</div>
+                    <div class="diag-stats" id="sgStatsY">Min: -- | Max: --</div>
+                </div>
+                <div class="diag-card">
+                    <h3>Bottom Left (Z)</h3>
+                    <div class="diag-val" id="sgValZ">--</div>
+                    <div class="diag-pin ok" id="diagPinZ">DIAG: OK</div>
+                    <div class="diag-stats" id="sgStatsZ">Min: -- | Max: --</div>
+                </div>
+                <div class="diag-card">
+                    <h3>Bottom Right (A)</h3>
+                    <div class="diag-val" id="sgValA">--</div>
+                    <div class="diag-pin ok" id="diagPinA">DIAG: OK</div>
+                    <div class="diag-stats" id="sgStatsA">Min: -- | Max: --</div>
+                </div>
+            </div>
+            <canvas id="sgChart" width="900" height="140"></canvas>
+        </div>
+
+        <!-- CONFIGURATION & PRESETS CARD -->
+        <div class="card">
+            <div class="tabs">
+                <button class="tab-btn active" onclick="openTab(event, 'tabPresets')">Presets</button>
+                <button class="tab-btn" onclick="openTab(event, 'tabMechanics')">Mechanics</button>
+                <button class="tab-btn" onclick="openTab(event, 'tabSteppers')">Steppers</button>
+                <button class="tab-btn" onclick="openTab(event, 'tabMqtt')">MQTT</button>
+                <button class="tab-btn" onclick="openTab(event, 'tabWifi')">WiFi</button>
+                <button class="tab-btn" onclick="openTab(event, 'tabSystem')">System &amp; Backup</button>
+            </div>
+
+            <!-- TAB: PRESETS -->
+            <div id="tabPresets" class="tab-content active">
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th>Preset Name</th>
+                            <th>Position (mm)</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="presetsTableBody"></tbody>
+                </table>
+                <div class="btn-row" style="align-items:flex-end;">
+                    <div class="form-group">
+                        <label>Name</label>
+                        <input type="text" id="newPresetName" placeholder="e.g. 16:9">
+                    </div>
+                    <div class="form-group">
+                        <label>Position (mm)</label>
+                        <input type="number" id="newPresetPos" step="0.1" placeholder="0.0">
+                    </div>
+                    <button class="btn btn-secondary" onclick="addPreset()">Add / Update Preset</button>
+                </div>
+            </div>
+
+            <!-- TAB: MECHANICS -->
+            <div id="tabMechanics" class="tab-content">
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label>Max Travel (mm)</label>
+                        <input type="number" id="cfgMaxTravel" step="1.0">
+                    </div>
+                    <div class="form-group">
+                        <label>Max Speed (mm/s)</label>
+                        <input type="number" id="cfgMaxSpeed" step="0.5">
+                    </div>
+                    <div class="form-group">
+                        <label>Acceleration (mm/s&sup2;)</label>
+                        <input type="number" id="cfgAccel" step="0.5">
+                    </div>
+                    <div class="form-group">
+                        <label>Homing Speed (mm/s)</label>
+                        <input type="number" id="cfgHomeSpeed" step="0.5">
+                    </div>
+                    <div class="form-group">
+                        <label>Homing Backoff (mm)</label>
+                        <input type="number" id="cfgHomeBackoff" step="0.5">
+                    </div>
+                </div>
+                <label class="switch-row">
+                    <input type="checkbox" id="cfgDisableStandstill">
+                    <span>Disable drivers when idle (Standstill) &mdash; recommended for self-locking T8 lead screws</span>
+                </label>
+                <div style="margin-top:16px;">
+                    <button class="btn btn-primary" onclick="saveConfiguration()">Save Mechanics</button>
+                </div>
+            </div>
+
+            <!-- TAB: STEPPERS -->
+            <div id="tabSteppers" class="tab-content">
+                <p style="font-size:0.8rem; color:var(--text-sub); margin-bottom:14px;">
+                    Fine-tune TMC2209 parameters per axis. StallGuard threshold (SGTHRS) range 0&ndash;255 (higher = more sensitive to stalls).
+                </p>
+                <div class="form-grid" id="stepperConfigsGrid"></div>
+                <div style="margin-top:16px;">
+                    <button class="btn btn-primary" onclick="saveConfiguration()">Save Stepper Drivers</button>
+                </div>
+            </div>
+
+            <!-- TAB: MQTT -->
+            <div id="tabMqtt" class="tab-content">
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label>Broker Host</label>
+                        <input type="text" id="cfgMqttHost" placeholder="192.168.1.50">
+                    </div>
+                    <div class="form-group">
+                        <label>Port</label>
+                        <input type="number" id="cfgMqttPort" value="1883">
+                    </div>
+                    <div class="form-group">
+                        <label>Client ID</label>
+                        <input type="text" id="cfgMqttClientId" placeholder="BeamerShutter">
+                    </div>
+                    <div class="form-group">
+                        <label>Base Topic</label>
+                        <input type="text" id="cfgMqttTopic" value="beamershutter">
+                    </div>
+                    <div class="form-group">
+                        <label>Username (Optional)</label>
+                        <input type="text" id="cfgMqttUser">
+                    </div>
+                    <div class="form-group">
+                        <label>Password (Optional)</label>
+                        <input type="password" id="cfgMqttPassword">
+                    </div>
+                </div>
+                <label class="switch-row">
+                    <input type="checkbox" id="cfgMqttEnabled">
+                    <span>Enable MQTT Client</span>
+                </label>
+                <label class="switch-row">
+                    <input type="checkbox" id="cfgHaDiscovery">
+                    <span>Publish Home Assistant Auto-Discovery entities</span>
+                </label>
+                <div style="margin-top:16px;">
+                    <button class="btn btn-primary" onclick="saveConfiguration()">Save MQTT Settings</button>
+                </div>
+            </div>
+
+            <!-- TAB: WIFI -->
+            <div id="tabWifi" class="tab-content">
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label>Device Hostname</label>
+                        <input type="text" id="cfgDevName" value="BeamerShutter">
+                    </div>
+                    <div class="form-group">
+                        <label>WiFi SSID</label>
+                        <input type="text" id="cfgWifiSsid">
+                    </div>
+                    <div class="form-group">
+                        <label>WiFi Password</label>
+                        <input type="password" id="cfgWifiPass">
+                    </div>
+                    <div class="form-group">
+                        <label>Recovery AP Password</label>
+                        <input type="text" id="cfgApPass" value="12345678">
+                    </div>
+                </div>
+                <div style="margin-top:16px;">
+                    <button class="btn btn-primary" onclick="saveConfiguration()">Save WiFi Settings</button>
+                </div>
+            </div>
+
+            <!-- TAB: SYSTEM & BACKUP -->
+            <div id="tabSystem" class="tab-content">
+                <div class="btn-row" style="margin-bottom:20px;">
+                    <a href="/api/config/export" class="btn btn-secondary">Export Config (JSON)</a>
+                    <label class="btn btn-secondary" style="cursor:pointer;">
+                        Import Config (JSON)
+                        <input type="file" id="configFileImport" accept=".json" style="display:none;" onchange="importConfigFile(this)">
+                    </label>
+                    <a href="/update" class="btn btn-secondary">OTA Firmware &amp; Filesystem Update</a>
+                </div>
+                <hr style="border:none; border-top:1px solid var(--border); margin:16px 0;">
+                <div class="btn-row">
+                    <button class="btn btn-secondary" onclick="restartDevice()">Restart Device</button>
+                    <button class="btn btn-danger" onclick="factoryReset()">Factory Reset</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let ws = null;
+        let wsReconnectTimer = null;
+        let activeConfig = null;
+        let sgHistory = [[], [], [], []];
+        let sgStats = [
+            { min: 999, max: 0 },
+            { min: 999, max: 0 },
+            { min: 999, max: 0 },
+            { min: 999, max: 0 }
+        ];
+
+        // --- WebSocket Connection ---
+        function initWebSocket() {
+            if (ws) {
+                ws.close();
+            }
+            const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+            const wsUrl = `${protocol}//${location.host}/ws`;
+
+            ws = new WebSocket(wsUrl);
+
+            ws.onopen = () => {
+                document.getElementById('badgeConn').className = 'badge badge-online';
+                document.getElementById('badgeConn').textContent = 'Live (WS)';
+                clearTimeout(wsReconnectTimer);
+            };
+
+            ws.onclose = () => {
+                document.getElementById('badgeConn').className = 'badge badge-offline';
+                document.getElementById('badgeConn').textContent = 'Polling';
+                wsReconnectTimer = setTimeout(initWebSocket, 3000);
+            };
+
+            ws.onerror = () => {
+                ws.close();
+            };
+
+            ws.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    if (data.type === 'telemetry') {
+                        updateTelemetry(data);
+                    }
+                } catch (e) {
+                    console.error('WS Parse Error', e);
+                }
+            };
+        }
+
+        function showAlert(msg, isError = false) {
+            const box = document.getElementById('alertBox');
+            box.textContent = msg;
+            box.className = 'alert-box ' + (isError ? 'alert-error' : 'alert-success');
+            box.style.display = 'block';
+            setTimeout(() => { box.style.display = 'none'; }, 4500);
+        }
+
+        // --- Telemetry Updates ---
+        function updateTelemetry(t) {
+            document.getElementById('valPos').textContent = parseFloat(t.position).toFixed(1);
+            document.getElementById('valTarget').textContent = parseFloat(t.target || t.position).toFixed(1);
+            document.getElementById('valPreset').textContent = t.preset || '--';
+            document.getElementById('valRssi').textContent = (t.rssi ? t.rssi + ' dBm' : '--');
+            document.getElementById('ipAddress').textContent = 'IP: ' + (t.ip || location.hostname);
+
+            const badgeHomed = document.getElementById('badgeHomed');
+            if (t.homed) {
+                badgeHomed.className = 'badge badge-homed';
+                badgeHomed.textContent = 'Homed';
+            } else {
+                badgeHomed.className = 'badge badge-unhomed';
+                badgeHomed.textContent = 'Not Homed';
+            }
+
+            const badgeState = document.getElementById('badgeState');
+            badgeState.textContent = t.state || 'IDLE';
+
+            if (t.state === 'ERROR') {
+                badgeState.className = 'badge badge-offline';
+                if (t.error) showAlert('ERROR: ' + t.error, true);
+            } else {
+                badgeState.className = 'badge badge-state';
+            }
+
+            // Sync inputs if not actively dragging
+            if (document.activeElement !== document.getElementById('posSlider') &&
+                document.activeElement !== document.getElementById('posInput')) {
+                document.getElementById('posSlider').value = t.position;
+                document.getElementById('posInput').value = t.position;
+            }
+
+            // Update TMC StallGuard & DIAG
+            if (t.sg && t.sg.length === 4) {
+                const axes = ['X', 'Y', 'Z', 'A'];
+                for (let i = 0; i < 4; i++) {
+                    const sg = t.sg[i];
+                    const diag = t.diag[i];
+                    document.getElementById(`sgVal${axes[i]}`).textContent = sg;
+
+                    const pinEl = document.getElementById(`diagPin${axes[i]}`);
+                    if (diag) {
+                        pinEl.className = 'diag-pin triggered';
+                        pinEl.textContent = 'DIAG: STALL';
+                    } else {
+                        pinEl.className = 'diag-pin ok';
+                        pinEl.textContent = 'DIAG: OK';
+                    }
+
+                    // Update stats
+                    if (sg > 0) {
+                        if (sg < sgStats[i].min) sgStats[i].min = sg;
+                        if (sg > sgStats[i].max) sgStats[i].max = sg;
+                        document.getElementById(`sgStats${axes[i]}`).textContent =
+                            `Min: ${sgStats[i].min} | Max: ${sgStats[i].max}`;
+                    }
+
+                    // Chart history
+                    sgHistory[i].push(sg);
+                    if (sgHistory[i].length > 100) sgHistory[i].shift();
+                }
+                drawSgChart();
+            }
+
+            // Draw visual screen masking
+            drawScreenMask(t.position);
+        }
+
+        // --- Visual Screen Canvas ---
+        function drawScreenMask(posMm) {
+            const canvas = document.getElementById('screenCanvas');
+            const ctx = canvas.getContext('2d');
+            const w = canvas.width;
+            const h = canvas.height;
+
+            ctx.clearRect(0, 0, w, h);
+
+            // 1. Draw projection screen (white inner 16:9 canvas)
+            const marginX = 20;
+            const marginY = 15;
+            const screenW = w - (marginX * 2);
+            const screenH = h - (marginY * 2);
+
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(marginX, marginY, screenW, screenH);
+
+            // Screen aspect guide lines
+            ctx.strokeStyle = '#cccccc';
+            ctx.setLineDash([4, 4]);
+            ctx.strokeRect(marginX, marginY, screenW, screenH);
+            ctx.setLineDash([]);
+
+            // 2. Draw Top & Bottom Shutter Blades
+            const maxTravel = (activeConfig && activeConfig.mechanics) ? activeConfig.mechanics.max_travel : 180.0;
+            const ratio = Math.min(Math.max(posMm / maxTravel, 0.0), 1.0);
+
+            // Blades close towards the center symmetrically
+            const maxBladeH = screenH / 2;
+            const bladeH = ratio * maxBladeH;
+
+            // Top blade
+            ctx.fillStyle = '#11131a';
+            ctx.fillRect(marginX, marginY, screenW, bladeH);
+            ctx.fillStyle = '#4e7dfc';
+            ctx.fillRect(marginX, marginY + bladeH - 2, screenW, 2);
+
+            // Bottom blade
+            ctx.fillStyle = '#11131a';
+            ctx.fillRect(marginX, marginY + screenH - bladeH, screenW, bladeH);
+            ctx.fillStyle = '#4e7dfc';
+            ctx.fillRect(marginX, marginY + screenH - bladeH, screenW, 2);
+
+            // Border frame
+            ctx.strokeStyle = '#282c44';
+            ctx.lineWidth = 3;
+            ctx.strokeRect(marginX - 2, marginY - 2, screenW + 4, screenH + 4);
+        }
+
+        // --- StallGuard Live Chart ---
+        function drawSgChart() {
+            const canvas = document.getElementById('sgChart');
+            const ctx = canvas.getContext('2d');
+            const w = canvas.width;
+            const h = canvas.height;
+
+            ctx.clearRect(0, 0, w, h);
+
+            const colors = ['#ef4444', '#10b981', '#f59e0b', '#3b82f6'];
+            const maxVal = 255;
+
+            // Grid lines
+            ctx.strokeStyle = '#222';
+            ctx.lineWidth = 1;
+            for (let y = 0; y <= h; y += 35) {
+                ctx.beginPath();
+                ctx.moveTo(0, y);
+                ctx.lineTo(w, y);
+                ctx.stroke();
+            }
+
+            for (let axis = 0; axis < 4; axis++) {
+                const hist = sgHistory[axis];
+                if (hist.length < 2) continue;
+
+                ctx.strokeStyle = colors[axis];
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+
+                const stepX = w / (hist.length - 1);
+                for (let i = 0; i < hist.length; i++) {
+                    const x = i * stepX;
+                    const y = h - ((hist[i] / maxVal) * (h - 10)) - 5;
+                    if (i === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                }
+                ctx.stroke();
+            }
+        }
+
+        function resetSGStats() {
+            sgStats = [
+                { min: 999, max: 0 },
+                { min: 999, max: 0 },
+                { min: 999, max: 0 },
+                { min: 999, max: 0 }
+            ];
+            for (let i = 0; i < 4; i++) sgHistory[i] = [];
+            showAlert('StallGuard statistics reset');
+        }
+
+        // --- Controls Handlers ---
+        function triggerHome() {
+            fetch('/api/home', { method: 'POST' })
+                .then(res => res.json())
+                .then(data => showAlert(data.message || 'Homing initiated'))
+                .catch(err => showAlert('Homing request failed', true));
+        }
+
+        function triggerStop() {
+            fetch('/api/stop', { method: 'POST' })
+                .then(res => res.json())
+                .then(data => showAlert(data.message || 'Stop requested'))
+                .catch(err => showAlert('Stop request failed', true));
+        }
+
+        function onSliderInput(val) {
+            document.getElementById('posInput').value = val;
+        }
+
+        function onNumberInput(val) {
+            document.getElementById('posSlider').value = val;
+        }
+
+        function triggerMove() {
+            const pos = parseFloat(document.getElementById('posInput').value);
+            fetch('/api/move', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: `pos=${encodeURIComponent(pos)}`
+            })
+            .then(res => res.json())
+            .then(data => showAlert(data.message || 'Moving...'))
+            .catch(err => showAlert('Move failed', true));
+        }
+
+        function moveToPreset(name) {
+            fetch('/api/move', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: `preset=${encodeURIComponent(name)}`
+            })
+            .then(res => res.json())
+            .then(data => showAlert(data.message || `Moving to ${name}...`))
+            .catch(err => showAlert('Move failed', true));
+        }
+
+        // --- Presets & Config Load/Save ---
+        function loadConfig() {
+            fetch('/api/config')
+                .then(res => res.json())
+                .then(cfg => {
+                    activeConfig = cfg;
+                    populateConfigUI(cfg);
+                })
+                .catch(err => console.error('Config fetch failed', err));
+        }
+
+        function populateConfigUI(cfg) {
+            // Presets buttons & table
+            renderPresets(cfg.presets || []);
+
+            // Mechanics
+            if (cfg.mechanics) {
+                document.getElementById('cfgMaxTravel').value = cfg.mechanics.max_travel;
+                document.getElementById('cfgMaxSpeed').value = cfg.mechanics.max_speed;
+                document.getElementById('cfgAccel').value = cfg.mechanics.accel;
+                document.getElementById('cfgHomeSpeed').value = cfg.mechanics.homing_speed;
+                document.getElementById('cfgHomeBackoff').value = cfg.mechanics.homing_backoff;
+                document.getElementById('cfgDisableStandstill').checked = cfg.mechanics.disable_on_standstill;
+
+                document.getElementById('posSlider').max = cfg.mechanics.max_travel;
+                document.getElementById('posInput').max = cfg.mechanics.max_travel;
+            }
+
+            // Steppers
+            renderStepperConfigs(cfg.steppers || []);
+
+            // MQTT
+            if (cfg.mqtt) {
+                document.getElementById('cfgMqttEnabled').checked = cfg.mqtt.enabled;
+                document.getElementById('cfgMqttHost').value = cfg.mqtt.host || '';
+                document.getElementById('cfgMqttPort').value = cfg.mqtt.port || 1883;
+                document.getElementById('cfgMqttClientId').value = cfg.mqtt.client_id || '';
+                document.getElementById('cfgMqttTopic').value = cfg.mqtt.topic || 'beamershutter';
+                document.getElementById('cfgMqttUser').value = cfg.mqtt.user || '';
+                document.getElementById('cfgMqttPassword').value = cfg.mqtt.password || '';
+                document.getElementById('cfgHaDiscovery').checked = cfg.mqtt.ha_discovery;
+            }
+
+            // WiFi
+            document.getElementById('cfgDevName').value = cfg.device_name || 'BeamerShutter';
+            if (cfg.wifi) {
+                document.getElementById('cfgWifiSsid').value = cfg.wifi.ssid || '';
+                document.getElementById('cfgWifiPass').value = cfg.wifi.password || '';
+                document.getElementById('cfgApPass').value = cfg.wifi.ap_password || '12345678';
+            }
+        }
+
+        function renderPresets(presets) {
+            const btnContainer = document.getElementById('presetButtons');
+            const tbody = document.getElementById('presetsTableBody');
+            btnContainer.innerHTML = '';
+            tbody.innerHTML = '';
+
+            if (presets.length === 0) {
+                btnContainer.innerHTML = '<span style="color:var(--text-sub); font-size:0.85rem;">No presets configured</span>';
+                tbody.innerHTML = '<tr><td colspan="3" style="color:var(--text-sub); text-align:center;">No presets found</td></tr>';
+                return;
+            }
+
+            presets.forEach(p => {
+                // Quick Button
+                const btn = document.createElement('button');
+                btn.className = 'btn btn-secondary';
+                btn.textContent = `${p.name} (${p.pos}mm)`;
+                btn.onclick = () => moveToPreset(p.name);
+                btnContainer.appendChild(btn);
+
+                // Table Row
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td><strong>${p.name}</strong></td>
+                    <td>${parseFloat(p.pos).toFixed(1)} mm</td>
+                    <td>
+                        <button class="btn btn-danger btn-sm" onclick="deletePreset('${p.name}')">Delete</button>
+                    </td>
+                `;
+                tbody.appendChild(tr);
+            });
+        }
+
+        function renderStepperConfigs(steppers) {
+            const grid = document.getElementById('stepperConfigsGrid');
+            grid.innerHTML = '';
+            const names = ['Top Left (X)', 'Top Right (Y)', 'Bottom Left (Z)', 'Bottom Right (A)'];
+
+            steppers.forEach((st, idx) => {
+                const box = document.createElement('div');
+                box.className = 'metric-box';
+                box.style.textAlign = 'left';
+                box.innerHTML = `
+                    <div style="font-weight:700; font-size:0.85rem; color:var(--text-main); margin-bottom:8px;">${names[idx]}</div>
+                    <div class="form-group" style="margin-bottom:8px;">
+                        <label>StallGuard SGTHRS (0-255)</label>
+                        <input type="number" id="st_sg_${idx}" value="${st.sg_thrs}" min="0" max="255">
+                    </div>
+                    <div class="form-group" style="margin-bottom:8px;">
+                        <label>Current (mA)</label>
+                        <input type="number" id="st_cur_${idx}" value="${st.current}" step="50" min="200" max="1200">
+                    </div>
+                    <div class="form-group" style="margin-bottom:8px;">
+                        <label>Microsteps</label>
+                        <select id="st_ms_${idx}">
+                            <option value="16" ${st.microsteps == 16 ? 'selected' : ''}>16</option>
+                            <option value="32" ${st.microsteps == 32 ? 'selected' : ''}>32</option>
+                            <option value="64" ${st.microsteps == 64 ? 'selected' : ''}>64</option>
+                        </select>
+                    </div>
+                    <label class="switch-row">
+                        <input type="checkbox" id="st_inv_${idx}" ${st.invert_dir ? 'checked' : ''}>
+                        <span>Invert Direction</span>
+                    </label>
+                `;
+                grid.appendChild(box);
+            });
+        }
+
+        function addPreset() {
+            const name = document.getElementById('newPresetName').value.trim();
+            const pos = parseFloat(document.getElementById('newPresetPos').value);
+
+            if (!name || isNaN(pos)) {
+                showAlert('Please provide both preset name and valid mm position', true);
+                return;
+            }
+
+            fetch('/api/presets', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: `name=${encodeURIComponent(name)}&pos=${encodeURIComponent(pos)}`
+            })
+            .then(res => res.json())
+            .then(data => {
+                showAlert('Preset saved successfully');
+                document.getElementById('newPresetName').value = '';
+                document.getElementById('newPresetPos').value = '';
+                loadConfig();
+            })
+            .catch(err => showAlert('Failed to save preset', true));
+        }
+
+        function deletePreset(name) {
+            if (!confirm(`Delete preset '${name}'?`)) return;
+
+            fetch('/api/presets/delete', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: `name=${encodeURIComponent(name)}`
+            })
+            .then(res => res.json())
+            .then(data => {
+                showAlert('Preset deleted');
+                loadConfig();
+            })
+            .catch(err => showAlert('Failed to delete preset', true));
+        }
+
+        function saveConfiguration() {
+            if (!activeConfig) return;
+
+            // Collect mechanics
+            activeConfig.mechanics.max_travel = parseFloat(document.getElementById('cfgMaxTravel').value);
+            activeConfig.mechanics.max_speed = parseFloat(document.getElementById('cfgMaxSpeed').value);
+            activeConfig.mechanics.accel = parseFloat(document.getElementById('cfgAccel').value);
+            activeConfig.mechanics.homing_speed = parseFloat(document.getElementById('cfgHomeSpeed').value);
+            activeConfig.mechanics.homing_backoff = parseFloat(document.getElementById('cfgHomeBackoff').value);
+            activeConfig.mechanics.disable_on_standstill = document.getElementById('cfgDisableStandstill').checked;
+
+            // Collect steppers
+            for (let i = 0; i < 4; i++) {
+                activeConfig.steppers[i].sg_thrs = parseInt(document.getElementById(`st_sg_${i}`).value);
+                activeConfig.steppers[i].current = parseInt(document.getElementById(`st_cur_${i}`).value);
+                activeConfig.steppers[i].microsteps = parseInt(document.getElementById(`st_ms_${i}`).value);
+                activeConfig.steppers[i].invert_dir = document.getElementById(`st_inv_${i}`).checked;
+            }
+
+            // Collect MQTT
+            activeConfig.mqtt.enabled = document.getElementById('cfgMqttEnabled').checked;
+            activeConfig.mqtt.host = document.getElementById('cfgMqttHost').value;
+            activeConfig.mqtt.port = parseInt(document.getElementById('cfgMqttPort').value);
+            activeConfig.mqtt.client_id = document.getElementById('cfgMqttClientId').value;
+            activeConfig.mqtt.topic = document.getElementById('cfgMqttTopic').value;
+            activeConfig.mqtt.user = document.getElementById('cfgMqttUser').value;
+            activeConfig.mqtt.password = document.getElementById('cfgMqttPassword').value;
+            activeConfig.mqtt.ha_discovery = document.getElementById('cfgHaDiscovery').checked;
+
+            // Collect WiFi
+            activeConfig.device_name = document.getElementById('cfgDevName').value;
+            activeConfig.wifi.ssid = document.getElementById('cfgWifiSsid').value;
+            activeConfig.wifi.password = document.getElementById('cfgWifiPass').value;
+            activeConfig.wifi.ap_password = document.getElementById('cfgApPass').value;
+
+            fetch('/api/config', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(activeConfig)
+            })
+            .then(res => res.json())
+            .then(data => {
+                showAlert('Configuration saved successfully');
+                loadConfig();
+            })
+            .catch(err => showAlert('Failed to save configuration', true));
+        }
+
+        function importConfigFile(input) {
+            if (!input.files || input.files.length === 0) return;
+            const file = input.files[0];
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                try {
+                    const parsed = JSON.parse(e.target.result);
+                    fetch('/api/config/import', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(parsed)
+                    })
+                    .then(res => res.json())
+                    .then(data => {
+                        showAlert('Configuration imported successfully!');
+                        loadConfig();
+                    })
+                    .catch(err => showAlert('Import failed', true));
+                } catch (err) {
+                    showAlert('Invalid JSON file', true);
+                }
+            };
+            reader.readAsText(file);
+        }
+
+        function restartDevice() {
+            if (!confirm('Restart controller?')) return;
+            fetch('/api/restart', { method: 'POST' })
+                .then(() => showAlert('Restarting device...'))
+                .catch(() => showAlert('Restarting...'));
+        }
+
+        function factoryReset() {
+            if (!confirm('WARNING: Perform Factory Reset? All configurations will be lost!')) return;
+            fetch('/api/factory_reset', { method: 'POST' })
+                .then(() => showAlert('Factory reset complete. Rebooting...'))
+                .catch(() => showAlert('Rebooting...'));
+        }
+
+        function openTab(evt, tabId) {
+            const tabs = document.getElementsByClassName('tab-content');
+            for (let i = 0; i < tabs.length; i++) tabs[i].className = 'tab-content';
+            const btns = document.getElementsByClassName('tab-btn');
+            for (let i = 0; i < btns.length; i++) btns[i].className = 'tab-btn';
+
+            document.getElementById(tabId).className = 'tab-content active';
+            evt.currentTarget.className = 'tab-btn active';
+        }
+
+        // --- HTTP Polling Fallback ---
+        function pollStatus() {
+            if (ws && ws.readyState === WebSocket.OPEN) return;
+            fetch('/api/status')
+                .then(res => res.json())
+                .then(data => {
+                    document.getElementById('fwVer').textContent = data.firmware_version || 'v2.0.0';
+                    updateTelemetry(data);
+                })
+                .catch(() => {});
+        }
+
+        // Init on page load
+        window.addEventListener('DOMContentLoaded', () => {
+            initWebSocket();
+            loadConfig();
+            setInterval(pollStatus, 1000);
+            drawScreenMask(0);
+        });
+    </script>
+</body>
+</html>
