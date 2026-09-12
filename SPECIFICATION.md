@@ -114,10 +114,22 @@ Das System treibt über 4 unabhängige TMC2209-Schrittmotortreiber (im UART-Modu
    - RMS-Strom: 600 mA (konfigurierbar pro Achse).
    - Standstill-Haltestrom: 50% via TMC2209 `rms_current(cur, 0.5f)` und `iholddelay(10)`.
 
-### 4.2 Treiber-Konfiguration & Sicherheits-Guard
+### 4.2 Treiber-Konfiguration, TCOOLTHRS & StallGuard-Kalibrierung
 - **Modus**: StealthChop aktiviert (`en_spreadCycle(false)` – zwingend für StallGuard4).
-- **TCOOLTHRS**: Auf `0xFFFFF` gesetzt (StallGuard über gesamten Geschwindigkeitsbereich aktiv).
-- **Driver Init Guard**: Meldet ein Treiber beim Booten nicht Version `0x21` (z. B. durch falsche MS1/MS2 Jumper oder defekten UART-Kontakt), wechselt das System sofort in `STATE_ERROR` mit `DRIVER_INIT_FAILED`. Homing und Fahrten werden gesperrt, um ein ungebremstes Crash-Fahren zu verhindern.
+- **Dynamisches TCOOLTHRS (Abschaltung bei Kriechgang & Stillstand)**:
+  - StallGuard4 basiert auf der coil-induzierten Gegen-EMK (Back-EMF). Bei Geschwindigkeiten $\approx 0$ bzw. im Stillstand ist die Gegen-EMK physikalisch bedingt **gleich 0** &rarr; `SG_RESULT = 0`.
+  - Wenn `TCOOLTHRS` auf `0xFFFFF` stünde, würde der TMC2209 bei Stillstand sofort einen Stall erkennen und den DIAG-Pin dauerhaft auf HIGH ziehen!
+  - Daher berechnet die Firmware `TCOOLTHRS` dynamisch bezogen auf die minimale Grenzgeschwindigkeit von **4.0 mm/s** (bei 400 Schritten/mm = 1.600 Schritte/s &rarr; $TSTEP \approx 7.500$):
+    $$\text{TCOOLTHRS} = \frac{f_{\text{CLK}}}{\text{Schritte/s bei } 4.0\text{ mm/s}} = \frac{12\,000\,000}{1\,600} = 7\,500$$
+  - Liegt die Geschwindigkeit unter 4.0 mm/s oder steht der Motor still ($TSTEP > TCOOLTHRS$), schaltet der TMC2209 StallGuard **in Hardware automatisch ab**. Der DIAG-Pin bleibt auf **LOW (OK)**, und Fehl-Stalls im Stillstand sind physikalisch ausgeschlossen.
+- **SGTHRS-Kalibrierungsformel**:
+  - Der Treiber löst einen Stall aus, sobald $SG\_RESULT \le 2 \times SGTHRS$ ist.
+  - Im freien Lauf (bei 8–10 mm/s) liegt $SG\_RESULT$ je nach Motor und Last z. B. bei **80 bis 160**.
+  - Am mechanischen Anschlag bricht die Rotation ab &rarr; $SG\_RESULT \to 0$.
+  - Die optimale Schwelle für den Praxisbetrieb lautet:
+    $$SGTHRS \approx \frac{SG\_RESULT_{\text{Normalfahrt}}}{3 \dots 4}$$
+    *(Bei $SG\_RESULT \approx 100$ ist ein Wert von $SGTHRS \approx 15 \dots 25$ optimal).*
+- **Driver Init Guard**: Meldet ein Treiber beim Booten nicht Version `0x21` (z. B. fehlende 12V/24V-Motorspannung oder defekter UART-Kontakt), wechselt das System sofort in `STATE_ERROR` mit `DRIVER_INIT_FAILED`. Homing und Fahrten werden gesperrt, um ein ungebremstes Crash-Fahren zu verhindern. *(Hinweis: TMC2209-Module beziehen ihre interne Logik/UART-Transceiver aus VMOT; 12V/24V müssen anliegen, damit die Treiber antworten).*
 
 ### 4.3 Multi-Achsen Homing-Sequenz (Auto-Squaring)
 1. Alle 4 Achsen starten synchron mit definierter Homing-Geschwindigkeit (Richtung -1).
@@ -158,21 +170,31 @@ Das System treibt über 4 unabhängige TMC2209-Schrittmotortreiber (im UART-Modu
 
 ## 6. MQTT-Schnittstelle & Smart Home
 
-### 6.1 Topics (Basis-Topic: `beamershutter`)
+### 6.1 Topics & Live-Dokumentation (Basis-Topic: `beamershutter`)
 - **Status (Publish)**:
-  - `beamershutter/status`: JSON mit `{ "position": 120.0, "target": 120.0, "homed": true, "moving": false, "state": "IDLE", "preset": "16:9", "error": "NONE" }`
-  - `beamershutter/position`: Float als Text (z. B. `120.0`)
+  - `<base>/status`: JSON mit `{ "position": 120.0, "target": 120.0, "homed": true, "moving": false, "state": "IDLE", "preset": "16:9", "error": "NONE" }`
+  - `<base>/position`: Float als Text (z. B. `120.0`)
+  - `<base>/state`: Status-String (`IDLE`, `MOVING`, `HOMING_TRAVEL`, `ERROR`)
+  - `<base>/availability`: LWT-Status (`online` / `offline`)
 - **Steuerung (Subscribe)**:
-  - `beamershutter/set` oder `/move`:
+  - `<base>/set` oder `/move`:
     - String-Befehle: `OPEN` (fährt auf 0.0 mm), `CLOSE` (fährt auf maxTravel), `STOP` (Not-Halt), `HOME` (Homing starten).
     - Numerische Werte: Fährt auf Zielposition in mm.
-  - `beamershutter/preset/set`: Fährt auf Preset-Namen (z. B. `"16:9"`, `"21:9"`).
-  - `beamershutter/home`: Startet Homing.
-  - `beamershutter/stop`: Sofortiger Not-Halt (setzt auch Fehlerstatus zurück).
-  - `beamershutter/command`: Universalkommandos (`home`, `stop`, `open`, `close`, `move:<pos>`, `preset:<name>`, `jog:<axis>:<steps>[:<speed>]`).
+  - `<base>/preset/set`: Fährt auf Preset-Namen (z. B. `"16:9"`, `"21:9"`, `"Max"`).
+  - `<base>/home`: Startet Homing.
+  - `<base>/stop`: Sofortiger Not-Halt (setzt auch Fehlerstatus zurück).
+  - `<base>/command`: Universalkommandos (`home`, `stop`, `open`, `close`, `move:<pos>`, `preset:<name>`, `jog:<axis>:<steps>[:<speed>]`).
 - **Rate-Limiting**: Positions-Updates während der Fahrt werden auf 500 ms gedrosselt. Zustands- und Fehleränderungen werden sofort publiziert.
+- **Integrierte Live-Dokumentation**:
+  - Im Tab **„MQTT“** der Weboberfläche befindet sich eine vollständige Dokumentations- und Referenztabelle aller Topics.
+  - Die Topics in der Tabelle aktualisieren sich **live in Echtzeit**, sobald der Anwender das Basis-Topic im Eingabefeld ändert.
 
-### 6.2 Home Assistant MQTT Auto-Discovery
+### 6.2 TLS / MQTTS Verschlüsselung
+- **Sichere Verbindung (MQTTS)**: Unterstützt verschlüsselte Verbindungen über `WiFiClientSecure` (Standardport `8883`).
+- **Lokale Zertifikate & Self-Signed**: Vorkonfiguriert mit `setInsecure()` – ermöglicht reibungslose Verbindungen zu lokalen Brokern (z. B. Home Assistant Mosquitto, eigener Raspberry Pi) ohne Ablaufprobleme durch hardcodierte Root-CAs.
+- **Konfiguration**: In der WebUI und im NVS über die Checkbox *„Enable TLS / MQTTS“* oder automatische Aktivierung bei Port `8883`.
+
+### 6.3 Home Assistant MQTT Auto-Discovery
 - Automatische Erkennung als:
   - **Cover**: Position 0–100%, OPEN / CLOSE / STOP.
   - **Select**: Dropdown aller in der WebUI gespeicherten Presets.
@@ -185,11 +207,15 @@ Das System treibt über 4 unabhängige TMC2209-Schrittmotortreiber (im UART-Modu
 ## 7. WebUI, Diagnose & Werkbank-Test
 
 - **Frontend**: Schlankes Single-Page-UI in LittleFS mit WebSockets für Live-Telemetrie und REST-Endpoints.
+- **Flackerfreie Benutzeroberfläche & Sticky Floating Toast**:
+  - **Null Layout-Verschiebung (`position: fixed`)**: Feedback-Meldungen (Erfolg/Fehler beim Speichern, Homing, Joggen) schweben als eleganter Pill-Toast am oberen Bildschirmrand. Da der Toast außerhalb des regulären Dokumentenflusses liegt, springt die Seite bei Aktionen um **0 Pixel**.
+  - **Persistentes System-Alert Banner**: Hardware-Fehler (z. B. `DRIVER_INIT_FAILED`) werden in einem dedizierten statischen Banner unter dem Header angezeigt und erzeugen keine Timer-basierten DOM-Flacker-Schleifen.
 - **Einzelachsen-Jogging (`/api/jog`)**:
   - Ermöglicht das schrittweise Fahren einzelner Motoren (Vorwärts / Rückwärts) auch im un-gehomten Zustand.
   - Essentiell für den Werkbank-Test mit Klebefähnchen zur Drehrichtungsprüfung vor dem mechanischen Einbau.
+  - **Gegen-EMK-Schutz**: Mindestgeschwindigkeit ist in Firmware und WebUI auf $\ge 5.0\text{ mm/s}$ (Standard $8.0\text{ mm/s} = 3.200\text{ Hz}$) geklemmt, damit die Treiber beim Joggen stets ausreichende Gegen-EMK für saubere StallGuard-Messung erzeugen.
 - **Presets-Verwaltung**: Hinzufügen, Bearbeiten, Löschen von Presets mit Name und mm-Wert.
-- **TMC-Diagnose**: Anzeige der StallGuard-Werte und DIAG-Pin-Zustände.
+- **TMC-Diagnose**: Live-Anzeige der `SG_RESULT`-Werte, Min/Max-Statistiken, HTML5 Canvas Live-Graph und DIAG-Pin-Zustände.
 - **Config Backup & Restore**:
   - GET `/api/config/export`: Download der gesamten Konfiguration als JSON-Datei.
   - POST `/api/config/import`: Upload einer JSON-Datei (mit 4096-Byte Puffer gegen Truncation).
