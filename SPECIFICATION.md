@@ -223,8 +223,15 @@ Das System treibt über 4 unabhängige TMC2209-Schrittmotortreiber (im UART-Modu
 - **Config Backup & Restore**:
   - GET `/api/config/export`: Download der gesamten Konfiguration als JSON-Datei.
   - POST `/api/config/import`: Upload einer JSON-Datei (mit 4096-Byte Puffer gegen Truncation).
-- **Double-Reset Recovery**: Zweimaliges Drücken von Reset bootet in den Notfall-AP (`BeamerShutter-Setup`, IP `192.168.4.1`), ohne den normalen Bootvorgang durch Wartezeiten zu verzögern.
-- **OTA Updates**: Web-basiertes Firmware- und LittleFS-Update via ElegantOTA (`/update`).
+- **Nativer OTA-Updater (analog zu *Paketkasten*)**:
+  - Eigenständige, schlanke Web-Oberfläche `data/update.html` unter `/update`.
+  - Dedizierte Drag-and-Drop Upload-Bereiche für Firmware (`/update?type=firmware`) und Dateisystem (`/update?type=filesystem`).
+  - Live-Upload-Fortschrittsbalken mit Prozentanzeige via `XMLHttpRequest.upload.onprogress`.
+  - Nativ über ESP32 `<Update.h>` implementiert (`U_FLASH` für Firmware, `U_SPIFFS` für LittleFS) – vollständiger Verzicht auf externe Drittanbieter-Bibliotheken (kein ElegantOTA), spart Flash-Speicher und RAM.
+  - Automatischer Reboot nach erfolgreichem Update und Weiterleitung zur Hauptseite `/`.
+- **WLAN-Management & Auto-Reboot**:
+  - Konfigurierbar im WebUI-Tab "WiFi" (SSID, Passwort, AP-Passwort).
+  - Beim Speichern geänderter Zugangsdaten (`/api/config`) quittiert die WebUI die Änderung und der Controller führt nach 1,5 Sekunden automatisch einen kontrollierten Neustart durch, um sich nahtlos im Heimnetzwerk einzubuchen (Fallback auf SoftAP nach 10 Sekunden Timeout).
 - **Factory Reset**: Sicheres Zurücksetzen aller Einstellungen auf Werkswerte.
 
 ---
