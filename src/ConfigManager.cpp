@@ -40,9 +40,12 @@ void ConfigManager::setDefaults() {
     }
 
     _config.presets.clear();
-    _config.presets.push_back({"16:9", 0.0f});
-    _config.presets.push_back({"21:9", 45.0f});
-    _config.presets.push_back({"Max", 180.0f});
+    _config.presets.push_back({"16:9", 180.0f});
+    _config.presets.push_back({"VistaVision 1.85:1", 158.0f});
+    _config.presets.push_back({"VistaVision 2:1", 115.0f});
+    _config.presets.push_back({"21:9", 40.0f});
+    _config.presets.push_back({"Cinescope 2.35:1", 37.0f});
+    _config.presets.push_back({"Cinescope 2.4:1", 28.0f});
 }
 
 void ConfigManager::begin() {
