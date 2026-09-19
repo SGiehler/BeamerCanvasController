@@ -574,7 +574,7 @@
 
                 <div class="slider-row">
                     <input type="range" id="posSlider" min="0" max="180" step="0.5" value="0" oninput="onSliderInput(this.value)">
-                    <input type="number" id="posInput" min="0" max="180" step="0.5" value="0" onchange="onNumberInput(this.value)">
+                    <input type="number" id="posInput" min="0" max="180" step="0.5" value="0" oninput="onNumberInput(this.value)" onchange="onNumberInput(this.value)" onkeydown="if(event.key==='Enter') triggerMove()">
                     <button class="btn btn-primary" onclick="triggerMove()">Move</button>
                 </div>
             </div>
@@ -588,13 +588,13 @@
             </div>
             <p style="font-size:0.8rem; color:var(--text-sub); margin-bottom:14px;">
                 Use single-axis jog to verify motor rotation direction with tape flags before mounting shutter blades.
-                Homing moves outwards (-). Masking moves towards screen center (+). Allowed even when not homed.
+                Homing moves towards 16:9 open endstop (-). Masking moves towards screen center (+). Allowed even when not homed.
             </p>
             <div class="form-grid" style="grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));">
                 <!-- Axis 0: Top Left (X) -->
                 <div class="metric-box" style="text-align:center;">
                     <div style="font-weight:700; font-size:0.85rem; margin-bottom:4px;">Top Left (X)</div>
-                    <div style="font-size:0.7rem; color:var(--text-sub); margin-bottom:10px;">Endstop: UP (-) | Mask: DOWN (+)</div>
+                    <div style="font-size:0.7rem; color:var(--text-sub); margin-bottom:10px;">Endstop / 16:9 (Home): UP (-) | Mask: DOWN (+)</div>
                     <div class="btn-row" style="justify-content:center; gap:6px;">
                         <button class="btn btn-secondary btn-sm" onclick="jogAxis(0, -400)">- 1mm</button>
                         <button class="btn btn-secondary btn-sm" onclick="jogAxis(0, -1600)">- 4mm</button>
@@ -605,7 +605,7 @@
                 <!-- Axis 1: Top Right (Y) -->
                 <div class="metric-box" style="text-align:center;">
                     <div style="font-weight:700; font-size:0.85rem; margin-bottom:4px;">Top Right (Y)</div>
-                    <div style="font-size:0.7rem; color:var(--text-sub); margin-bottom:10px;">Endstop: UP (-) | Mask: DOWN (+)</div>
+                    <div style="font-size:0.7rem; color:var(--text-sub); margin-bottom:10px;">Endstop / 16:9 (Home): UP (-) | Mask: DOWN (+)</div>
                     <div class="btn-row" style="justify-content:center; gap:6px;">
                         <button class="btn btn-secondary btn-sm" onclick="jogAxis(1, -400)">- 1mm</button>
                         <button class="btn btn-secondary btn-sm" onclick="jogAxis(1, -1600)">- 4mm</button>
@@ -616,7 +616,7 @@
                 <!-- Axis 2: Bottom Left (Z) -->
                 <div class="metric-box" style="text-align:center;">
                     <div style="font-weight:700; font-size:0.85rem; margin-bottom:4px;">Bottom Left (Z)</div>
-                    <div style="font-size:0.7rem; color:var(--text-sub); margin-bottom:10px;">Endstop: DOWN (-) | Mask: UP (+)</div>
+                    <div style="font-size:0.7rem; color:var(--text-sub); margin-bottom:10px;">Endstop / 16:9 (Home): DOWN (-) | Mask: UP (+)</div>
                     <div class="btn-row" style="justify-content:center; gap:6px;">
                         <button class="btn btn-secondary btn-sm" onclick="jogAxis(2, -400)">- 1mm</button>
                         <button class="btn btn-secondary btn-sm" onclick="jogAxis(2, -1600)">- 4mm</button>
@@ -627,7 +627,7 @@
                 <!-- Axis 3: Bottom Right (A) -->
                 <div class="metric-box" style="text-align:center;">
                     <div style="font-weight:700; font-size:0.85rem; margin-bottom:4px;">Bottom Right (A)</div>
-                    <div style="font-size:0.7rem; color:var(--text-sub); margin-bottom:10px;">Endstop: DOWN (-) | Mask: UP (+)</div>
+                    <div style="font-size:0.7rem; color:var(--text-sub); margin-bottom:10px;">Endstop / 16:9 (Home): DOWN (-) | Mask: UP (+)</div>
                     <div class="btn-row" style="justify-content:center; gap:6px;">
                         <button class="btn btn-secondary btn-sm" onclick="jogAxis(3, -400)">- 1mm</button>
                         <button class="btn btn-secondary btn-sm" onclick="jogAxis(3, -1600)">- 4mm</button>
@@ -791,7 +791,7 @@
                     </div>
                     <div class="form-group">
                         <label>Password (Optional)</label>
-                        <input type="password" id="cfgMqttPassword">
+                        <input type="password" id="cfgMqttPassword" placeholder="Leave blank to keep current password" autocomplete="new-password">
                     </div>
                 </div>
                 <label class="switch-row">
@@ -838,7 +838,7 @@
                             </tr>
                             <tr>
                                 <td><code class="doc-topic" data-suffix="/preset/set">beamershutter/preset/set</code></td>
-                                <td><code>16:9</code>, <code>21:9</code>, <code>Max</code></td>
+                                <td><code>16:9</code>, <code>21:9</code>, <code>Cinescope 2.4:1</code></td>
                                 <td>Drive directly to a named format preset</td>
                             </tr>
                             <tr>
@@ -909,11 +909,11 @@
                     </div>
                     <div class="form-group">
                         <label>WiFi Password</label>
-                        <input type="password" id="cfgWifiPass">
+                        <input type="password" id="cfgWifiPass" placeholder="Leave blank to keep current password" autocomplete="new-password">
                     </div>
                     <div class="form-group">
                         <label>Recovery AP Password</label>
-                        <input type="text" id="cfgApPass" value="12345678">
+                        <input type="password" id="cfgApPass" placeholder="Leave blank to keep current password" autocomplete="new-password">
                     </div>
                 </div>
                 <div style="margin-top:16px;">
@@ -944,6 +944,8 @@
         let ws = null;
         let wsReconnectTimer = null;
         let activeConfig = null;
+        let latestTelemetry = null;
+        let sliderInitialized = false;
         let sgHistory = [[], [], [], []];
         let sgStats = [
             { min: 999, max: 0 },
@@ -1119,11 +1121,17 @@
                 }
             }
 
-            // Sync inputs if not actively dragging
-            if (document.activeElement !== document.getElementById('posSlider') &&
-                document.activeElement !== document.getElementById('posInput')) {
-                document.getElementById('posSlider').value = t.position;
-                document.getElementById('posInput').value = t.position;
+            latestTelemetry = t;
+
+            // Initialize slider and input once on initial telemetry.
+            // Do NOT auto-adjust inputs from incoming live telemetry, as the Live Status card already displays live position.
+            if (!sliderInitialized && t.position !== undefined) {
+                const initPos = parseFloat(t.position);
+                if (!isNaN(initPos)) {
+                    document.getElementById('posSlider').value = initPos;
+                    document.getElementById('posInput').value = initPos;
+                    sliderInitialized = true;
+                }
             }
 
             // Update TMC StallGuard & DIAG
@@ -1187,8 +1195,11 @@
             ctx.setLineDash([]);
 
             // 2. Draw Top & Bottom Shutter Blades
-            const maxTravel = (activeConfig && activeConfig.mechanics) ? activeConfig.mechanics.max_travel : 180.0;
-            const ratio = Math.min(Math.max(posMm / maxTravel, 0.0), 1.0);
+            // Kinematics: 0.0mm is the homed state (16:9 full open, blade height 0).
+            // maxTravel (e.g. 185.0mm) is fully masked towards screen center.
+            const maxTravel = (activeConfig && activeConfig.mechanics && activeConfig.mechanics.max_travel > 0) ? activeConfig.mechanics.max_travel : 180.0;
+            const p = isNaN(posMm) ? 0.0 : parseFloat(posMm);
+            const ratio = Math.min(Math.max(p / maxTravel, 0.0), 1.0);
 
             // Blades close towards the center symmetrically
             const maxBladeH = screenH / 2;
@@ -1197,14 +1208,18 @@
             // Top blade
             ctx.fillStyle = '#11131a';
             ctx.fillRect(marginX, marginY, screenW, bladeH);
-            ctx.fillStyle = '#4e7dfc';
-            ctx.fillRect(marginX, marginY + bladeH - 2, screenW, 2);
+            if (bladeH > 0) {
+                ctx.fillStyle = '#4e7dfc';
+                ctx.fillRect(marginX, marginY + bladeH - 2, screenW, 2);
+            }
 
             // Bottom blade
             ctx.fillStyle = '#11131a';
             ctx.fillRect(marginX, marginY + screenH - bladeH, screenW, bladeH);
-            ctx.fillStyle = '#4e7dfc';
-            ctx.fillRect(marginX, marginY + screenH - bladeH, screenW, 2);
+            if (bladeH > 0) {
+                ctx.fillStyle = '#4e7dfc';
+                ctx.fillRect(marginX, marginY + screenH - bladeH, screenW, 2);
+            }
 
             // Border frame
             ctx.strokeStyle = '#282c44';
@@ -1289,6 +1304,10 @@
 
         function triggerMove() {
             const pos = parseFloat(document.getElementById('posInput').value);
+            if (isNaN(pos)) {
+                showAlert('Please provide a valid position (mm)', true);
+                return;
+            }
             apiFetch('/api/move', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -1300,6 +1319,14 @@
         }
 
         function moveToPreset(name) {
+            const presets = (activeConfig && activeConfig.presets) ? activeConfig.presets : (latestTelemetry && latestTelemetry.presets ? latestTelemetry.presets : null);
+            if (presets) {
+                const p = presets.find(x => x.name === name);
+                if (p) {
+                    document.getElementById('posSlider').value = p.pos;
+                    document.getElementById('posInput').value = p.pos;
+                }
+            }
             apiFetch('/api/move', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -1357,8 +1384,12 @@
                 document.getElementById('cfgHomeBackoff').value = cfg.mechanics.homing_backoff;
                 document.getElementById('cfgDisableStandstill').checked = cfg.mechanics.disable_on_standstill;
 
+                const curVal = document.getElementById('posInput').value;
                 document.getElementById('posSlider').max = cfg.mechanics.max_travel;
                 document.getElementById('posInput').max = cfg.mechanics.max_travel;
+                if (curVal !== '' && !isNaN(parseFloat(curVal))) {
+                    document.getElementById('posSlider').value = curVal;
+                }
             }
 
             // Steppers
@@ -1373,7 +1404,8 @@
                 document.getElementById('cfgMqttClientId').value = cfg.mqtt.client_id || '';
                 document.getElementById('cfgMqttTopic').value = cfg.mqtt.topic || 'beamershutter';
                 document.getElementById('cfgMqttUser').value = cfg.mqtt.user || '';
-                document.getElementById('cfgMqttPassword').value = cfg.mqtt.password || '';
+                document.getElementById('cfgMqttPassword').value = '';
+                document.getElementById('cfgMqttPassword').placeholder = cfg.mqtt.has_password ? '•••••••• (configured - leave blank to keep)' : 'Enter password';
                 document.getElementById('cfgHaDiscovery').checked = cfg.mqtt.ha_discovery;
                 updateDocTopics(cfg.mqtt.topic || 'beamershutter');
             }
@@ -1382,8 +1414,10 @@
             document.getElementById('cfgDevName').value = cfg.device_name || 'BeamerShutter';
             if (cfg.wifi) {
                 document.getElementById('cfgWifiSsid').value = cfg.wifi.ssid || '';
-                document.getElementById('cfgWifiPass').value = cfg.wifi.password || '';
-                document.getElementById('cfgApPass').value = cfg.wifi.ap_password || '12345678';
+                document.getElementById('cfgWifiPass').value = '';
+                document.getElementById('cfgWifiPass').placeholder = cfg.wifi.has_password ? '•••••••• (configured - leave blank to keep)' : 'Enter password';
+                document.getElementById('cfgApPass').value = '';
+                document.getElementById('cfgApPass').placeholder = cfg.wifi.has_ap_password ? '•••••••• (configured - leave blank to keep)' : 'Enter password (min 8 chars)';
             }
         }
 
@@ -1403,17 +1437,20 @@
             btnContainer.innerHTML = '';
             tbody.innerHTML = '';
 
-            if (presets.length === 0) {
+            if (!presets || presets.length === 0) {
                 btnContainer.innerHTML = '<span style="color:var(--text-sub); font-size:0.85rem;">No presets configured</span>';
                 tbody.innerHTML = '<tr><td colspan="3" style="color:var(--text-sub); text-align:center;">No presets found</td></tr>';
                 return;
             }
 
-            presets.forEach(p => {
+            // Always sort presets from smallest position (0mm) to largest position
+            const sorted = [...presets].sort((a, b) => parseFloat(a.pos) - parseFloat(b.pos));
+
+            sorted.forEach(p => {
                 // Quick Button
                 const btn = document.createElement('button');
                 btn.className = 'btn btn-secondary';
-                btn.textContent = `${p.name} (${p.pos}mm)`;
+                btn.textContent = `${p.name} (${parseFloat(p.pos).toFixed(1)}mm)`;
                 btn.onclick = () => moveToPreset(p.name);
                 btnContainer.appendChild(btn);
 
@@ -1543,14 +1580,29 @@
             activeConfig.mqtt.client_id = document.getElementById('cfgMqttClientId').value;
             activeConfig.mqtt.topic = document.getElementById('cfgMqttTopic').value;
             activeConfig.mqtt.user = document.getElementById('cfgMqttUser').value;
-            activeConfig.mqtt.password = document.getElementById('cfgMqttPassword').value;
+            const mqttPassVal = document.getElementById('cfgMqttPassword').value;
+            if (mqttPassVal) {
+                activeConfig.mqtt.password = mqttPassVal;
+            } else {
+                delete activeConfig.mqtt.password;
+            }
             activeConfig.mqtt.ha_discovery = document.getElementById('cfgHaDiscovery').checked;
 
             // Collect WiFi
             activeConfig.device_name = document.getElementById('cfgDevName').value;
             activeConfig.wifi.ssid = document.getElementById('cfgWifiSsid').value;
-            activeConfig.wifi.password = document.getElementById('cfgWifiPass').value;
-            activeConfig.wifi.ap_password = document.getElementById('cfgApPass').value;
+            const wifiPassVal = document.getElementById('cfgWifiPass').value;
+            if (wifiPassVal) {
+                activeConfig.wifi.password = wifiPassVal;
+            } else {
+                delete activeConfig.wifi.password;
+            }
+            const apPassVal = document.getElementById('cfgApPass').value;
+            if (apPassVal) {
+                activeConfig.wifi.ap_password = apPassVal;
+            } else {
+                delete activeConfig.wifi.ap_password;
+            }
 
             apiFetch('/api/config', {
                 method: 'POST',

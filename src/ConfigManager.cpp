@@ -1,5 +1,6 @@
 #include "ConfigManager.h"
 #include <Preferences.h>
+#include <algorithm>
 
 ConfigManager configManager;
 
@@ -12,7 +13,7 @@ void ConfigManager::setDefaults() {
     _config.deviceName = "BeamerShutter";
     _config.wifiSsid = "";
     _config.wifiPassword = "";
-    _config.apPassword = "12345678";
+    _config.apPassword = "t3trEfqRfGC";
 
     _config.mqttEnabled = false;
     _config.mqttUseTls = false;
@@ -41,8 +42,11 @@ void ConfigManager::setDefaults() {
 
     _config.presets.clear();
     _config.presets.push_back({"16:9", 0.0f});
-    _config.presets.push_back({"21:9", 45.0f});
-    _config.presets.push_back({"Max", 180.0f});
+    _config.presets.push_back({"VistaVision 1.85:1", 22.0f});
+    _config.presets.push_back({"VistaVision 2:1", 65.0f});
+    _config.presets.push_back({"21:9", 140.0f});
+    _config.presets.push_back({"Cinescope 2.35:1", 143.0f});
+    _config.presets.push_back({"Cinescope 2.4:1", 152.0f});
 }
 
 void ConfigManager::begin() {
@@ -103,6 +107,9 @@ void ConfigManager::load() {
                         preset.position = p["pos"].as<float>();
                         _config.presets.push_back(preset);
                     }
+                    std::sort(_config.presets.begin(), _config.presets.end(), [](const Preset& a, const Preset& b) {
+                        return a.position < b.position;
+                    });
                 }
             }
 
@@ -218,8 +225,10 @@ String ConfigManager::exportJson() {
 
     JsonObject wifi = doc["wifi"].to<JsonObject>();
     wifi["ssid"] = c.wifiSsid;
-    wifi["password"] = c.wifiPassword;
-    wifi["ap_password"] = c.apPassword;
+    wifi["password"] = "";
+    wifi["has_password"] = c.wifiPassword.length() > 0;
+    wifi["ap_password"] = "";
+    wifi["has_ap_password"] = c.apPassword.length() > 0;
 
     JsonObject mqtt = doc["mqtt"].to<JsonObject>();
     mqtt["enabled"] = c.mqttEnabled;
@@ -227,7 +236,8 @@ String ConfigManager::exportJson() {
     mqtt["host"] = c.mqttHost;
     mqtt["port"] = c.mqttPort;
     mqtt["user"] = c.mqttUser;
-    mqtt["password"] = c.mqttPassword;
+    mqtt["password"] = "";
+    mqtt["has_password"] = c.mqttPassword.length() > 0;
     mqtt["client_id"] = c.mqttClientId;
     mqtt["topic"] = c.mqttTopic;
     mqtt["ha_discovery"] = c.haDiscovery;
@@ -250,7 +260,11 @@ String ConfigManager::exportJson() {
     }
 
     JsonArray psArr = doc["presets"].to<JsonArray>();
-    for (const auto& p : c.presets) {
+    std::vector<Preset> sortedPresets = c.presets;
+    std::sort(sortedPresets.begin(), sortedPresets.end(), [](const Preset& a, const Preset& b) {
+        return a.position < b.position;
+    });
+    for (const auto& p : sortedPresets) {
         JsonObject obj = psArr.add<JsonObject>();
         obj["name"] = p.name;
         obj["pos"] = p.position;
@@ -278,8 +292,18 @@ bool ConfigManager::importJson(const String& jsonString, String& errorOut) {
     if (doc["wifi"].is<JsonObject>()) {
         JsonObject wifi = doc["wifi"].as<JsonObject>();
         if (!wifi["ssid"].isNull()) c.wifiSsid = wifi["ssid"].as<String>();
-        if (!wifi["password"].isNull()) c.wifiPassword = wifi["password"].as<String>();
-        if (!wifi["ap_password"].isNull()) c.apPassword = wifi["ap_password"].as<String>();
+        if (!wifi["password"].isNull()) {
+            String pw = wifi["password"].as<String>();
+            if (pw.length() > 0 && pw != "******") {
+                c.wifiPassword = pw;
+            }
+        }
+        if (!wifi["ap_password"].isNull()) {
+            String apPw = wifi["ap_password"].as<String>();
+            if (apPw.length() > 0 && apPw != "******") {
+                c.apPassword = apPw;
+            }
+        }
     }
 
     if (doc["mqtt"].is<JsonObject>()) {
@@ -289,7 +313,12 @@ bool ConfigManager::importJson(const String& jsonString, String& errorOut) {
         if (!mqtt["host"].isNull()) c.mqttHost = mqtt["host"].as<String>();
         if (!mqtt["port"].isNull()) c.mqttPort = mqtt["port"].as<uint16_t>();
         if (!mqtt["user"].isNull()) c.mqttUser = mqtt["user"].as<String>();
-        if (!mqtt["password"].isNull()) c.mqttPassword = mqtt["password"].as<String>();
+        if (!mqtt["password"].isNull()) {
+            String mqttPw = mqtt["password"].as<String>();
+            if (mqttPw.length() > 0 && mqttPw != "******") {
+                c.mqttPassword = mqttPw;
+            }
+        }
         if (!mqtt["client_id"].isNull()) c.mqttClientId = mqtt["client_id"].as<String>();
         if (!mqtt["topic"].isNull()) c.mqttTopic = mqtt["topic"].as<String>();
         if (!mqtt["ha_discovery"].isNull()) c.haDiscovery = mqtt["ha_discovery"].as<bool>();
@@ -325,6 +354,9 @@ bool ConfigManager::importJson(const String& jsonString, String& errorOut) {
             preset.position = !p["pos"].isNull() ? p["pos"].as<float>() : (!p["position"].isNull() ? p["position"].as<float>() : 0.0f);
             c.presets.push_back(preset);
         }
+        std::sort(c.presets.begin(), c.presets.end(), [](const Preset& a, const Preset& b) {
+            return a.position < b.position;
+        });
     }
 
     setConfig(c);
@@ -337,6 +369,9 @@ std::vector<Preset> ConfigManager::getPresets() {
         list = _config.presets;
         xSemaphoreGive(_mutex);
     }
+    std::sort(list.begin(), list.end(), [](const Preset& a, const Preset& b) {
+        return a.position < b.position;
+    });
     return list;
 }
 
@@ -354,6 +389,9 @@ bool ConfigManager::addOrUpdatePreset(const String& name, float position) {
         if (!found) {
             _config.presets.push_back({name, position});
         }
+        std::sort(_config.presets.begin(), _config.presets.end(), [](const Preset& a, const Preset& b) {
+            return a.position < b.position;
+        });
         xSemaphoreGive(_mutex);
     }
     save();

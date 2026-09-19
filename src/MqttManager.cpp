@@ -153,7 +153,10 @@ void MqttManager::onMessage(char* topic, byte* payload, unsigned int length) {
     DeviceConfig& cfg = _cachedConfig;
     MotionCommand cmd = {CMD_NONE, 0.0f, ""};
 
-    if (topicStr.endsWith("/set") || topicStr.endsWith("/move")) {
+    if (topicStr.endsWith("/preset/set")) {
+        cmd.type = CMD_MOVE_PRESET;
+        strncpy(cmd.preset, msg.c_str(), sizeof(cmd.preset) - 1);
+    } else if (topicStr.endsWith("/set") || topicStr.endsWith("/move")) {
         if (msg.equalsIgnoreCase("OPEN")) {
             cmd.type = CMD_MOVE_POS;
             cmd.value = 0.0f;
@@ -164,13 +167,13 @@ void MqttManager::onMessage(char* topic, byte* payload, unsigned int length) {
             cmd.type = CMD_STOP;
         } else if (msg.equalsIgnoreCase("HOME")) {
             cmd.type = CMD_HOME;
+        } else if (configManager.getPresetPosition(msg) >= 0.0f) {
+            cmd.type = CMD_MOVE_PRESET;
+            strncpy(cmd.preset, msg.c_str(), sizeof(cmd.preset) - 1);
         } else {
             cmd.type = CMD_MOVE_POS;
             cmd.value = msg.toFloat();
         }
-    } else if (topicStr.endsWith("/preset/set")) {
-        cmd.type = CMD_MOVE_PRESET;
-        strncpy(cmd.preset, msg.c_str(), sizeof(cmd.preset) - 1);
     } else if (topicStr.endsWith("/home")) {
         cmd.type = CMD_HOME;
     } else if (topicStr.endsWith("/stop")) {

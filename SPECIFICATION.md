@@ -81,12 +81,21 @@ Das System treibt über 4 unabhängige TMC2209-Schrittmotortreiber (im UART-Modu
 - **Einbaugeometrie (Gespiegelt)**:
   - **Obere Motoren (X & Y)**: Die Motorwelle und Spindel zeigen nach **OBEN**.
   - **Untere Motoren (Z & A)**: Die Motoren sind um 180° vertikal gespiegelt montiert; die Motorwelle und Spindel zeigen nach **UNTEN**.
-  - **Konsequenz**: Da beide Spindeln ein Rechtsgewinde besitzen und die Motoren zueinander um 180° gedreht sind, bewegen sich beide Blenden bei **identischer Motordrehrichtung** symmetrisch nach außen (zum jeweiligen Endanschlag / Öffnen) bzw. nach innen (zur Bildmitte / Schließen)!
+  - **Konsequenz**: Da beide Spindeln ein Rechtsgewinde besitzen und die Motoren zueinander um 180° gedreht sind, bewegen sich beide Blenden bei **identischer Motordrehrichtung** symmetrisch nach innen (zur Bildmitte / Endanschlag Homing 0.0 mm) bzw. nach außen (zum 16:9 Vollbild 180.0 mm)!
   - **Richtungs-Default**: Für alle 4 Achsen (X, Y, Z, A) gilt standardmäßig `invertDir = false`. Die Drehrichtung jeder Achse bleibt jedoch in der WebUI einzeln invertierbar.
 - **Schrittmotor**: 1,8° Schrittwinkel (200 Vollschritte / Umdrehung).
 - **Basisschritte**: `200 Schritte / 8 mm = 25 Vollschritte/mm`.
 - **Mikroschritte**: Standard 64 Mikroschritte (`25 * 64 = 1600 Schritte/mm`).
-- **Verfahrweg**: `0.0 mm` (voll geöffnet / Endanschlag) bis `max_travel` (Standard: 180,0 mm).
+- **Verfahrweg & Kinematik**:
+  - `0.0 mm` (**Gehomter Zustand / 16:9 Vollbild**): Die Maskenblenden sind maximal geöffnet (volle Bildhöhe / keine Maskierung, 0 mm ist 16:9).
+  - `180.0 mm / 185.0 mm` (**Maximal maskiert**): Die Maskenblenden fahren zur Bildmitte zusammen.
+- **Format-Presets**:
+  - **0 mm**: `16:9` (1.78:1 – volle Bildöffnung)
+  - **22 mm**: `VistaVision 1.85:1`
+  - **65 mm**: `VistaVision 2:1`
+  - **140 mm**: `21:9` (2.33:1)
+  - **143 mm**: `Cinescope 2.35:1`
+  - **152 mm**: `Cinescope 2.4:1` (flachste Bildöffnung)
 - **Geschwindigkeiten & Beschleunigung**:
   - Max. Fahrgeschwindigkeit: 12.0 mm/s (konfigurierbar).
   - Beschleunigung: 6.0 mm/s² (konfigurierbar).
@@ -99,13 +108,12 @@ Das System treibt über 4 unabhängige TMC2209-Schrittmotortreiber (im UART-Modu
 
 ### 4.1 Einfluss der Schwerkraft
 1. **Obere Blende (X & Y)**:
-   - Fährt beim Homing nach oben **gegen die Schwerkraft** ($F_{\text{Reibung}} + m \cdot g$).
+   - Fährt beim Homing nach unten (zur Bildmitte) **mit der Schwerkraft** ($F_{\text{Reibung}} - m \cdot g$).
+   - Die Grundlast ist minimal, der `SG_RESULT` höher.
+2. **Untere Blende (Z & A)**:
+   - Fährt beim Homing nach oben (zur Bildmitte) **gegen die Schwerkraft** ($F_{\text{Reibung}} + m \cdot g$).
    - Die Grundlast ist höher, die Gegen-EMK entsprechend geringer (niedrigerer `SG_RESULT`).
    - Eine zu empfindliche Schwelle führt zum vorzeitigen Fehl-Stopp in der Luft.
-2. **Untere Blende (Z & A)**:
-   - Fährt beim Homing nach unten **mit der Schwerkraft** ($F_{\text{Reibung}} - m \cdot g$).
-   - Die Grundlast ist minimal, der `SG_RESULT` höher.
-   - Benötigt eine etwas höhere Schwelle, um den Anschlag sicher vom leichten Leerlauf zu unterscheiden.
 3. **Erprobte Default-Werte**:
    - `sgThrs` Achse X (Oben Links): `3`
    - `sgThrs` Achse Y (Oben Rechts): `3`
@@ -178,7 +186,7 @@ Das System treibt über 4 unabhängige TMC2209-Schrittmotortreiber (im UART-Modu
   - `<base>/availability`: LWT-Status (`online` / `offline`)
 - **Steuerung (Subscribe)**:
   - `<base>/set` oder `/move`:
-    - String-Befehle: `OPEN` (fährt auf 0.0 mm), `CLOSE` (fährt auf maxTravel), `STOP` (Not-Halt), `HOME` (Homing starten).
+    - String-Befehle: `OPEN` (fährt auf maxTravel, 16:9), `CLOSE` (fährt auf 0.0 mm, gehomt), `STOP` (Not-Halt), `HOME` (Homing starten).
     - Numerische Werte: Fährt auf Zielposition in mm.
   - `<base>/preset/set`: Fährt auf Preset-Namen (z. B. `"16:9"`, `"21:9"`, `"Max"`).
   - `<base>/home`: Startet Homing.

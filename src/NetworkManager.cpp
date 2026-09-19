@@ -77,7 +77,8 @@ void NetworkManager::connectWiFi() {
     if (_forceApMode) {
         Serial.println("[NetworkManager] Starting forced recovery AP...");
         WiFi.mode(WIFI_AP);
-        WiFi.softAP("BeamerShutter-Recovery", "12345678");
+        String pass = cfg.apPassword.length() >= 8 ? cfg.apPassword : "t3trEfqRfGC";
+        WiFi.softAP("BeamerShutter-Recovery", pass.c_str());
         _isApMode = true;
         Serial.print("[NetworkManager] Recovery AP IP: ");
         Serial.println(WiFi.softAPIP());
@@ -115,7 +116,8 @@ void NetworkManager::connectWiFi() {
     // Fallback to SoftAP
     WiFi.mode(WIFI_AP);
     String apName = cfg.deviceName + "-Setup";
-    WiFi.softAP(apName.c_str(), cfg.apPassword.c_str());
+    String pass = cfg.apPassword.length() >= 8 ? cfg.apPassword : "t3trEfqRfGC";
+    WiFi.softAP(apName.c_str(), pass.c_str());
     _isApMode = true;
     Serial.printf("[NetworkManager] SoftAP '%s' started. IP: ", apName.c_str());
     Serial.println(WiFi.softAPIP());
