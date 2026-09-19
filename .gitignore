@@ -1,8 +1,26 @@
+# PlatformIO & Build
 .pio
-.vscode
-.idea
 *.bin
 *.elf
 *.csv.bak
+
+# IDE & Editor
+.vscode
+.idea
+
+# Python
 __pycache__/
 *.pyc
+
+# Local Configurations & Secrets
+config.json
+*.local.json
+secrets.h
+secrets.json
+.env
+*.env
+
+# Temporary files & logs
+*.tmp
+*.bak
+*.log
