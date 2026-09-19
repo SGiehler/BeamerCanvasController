@@ -150,6 +150,9 @@ void MotionController::configureDriver(int i) {
     _drivers[i]->rms_current(_steppersCfg[i].current, 0.5f); // 50% hold current in standstill
     _drivers[i]->iholddelay(10);
     _drivers[i]->microsteps(_steppersCfg[i].microsteps);
+    _drivers[i]->intpol(true); // Interpolate to 256 microsteps internally for quiet operation
+    _drivers[i]->pwm_autoscale(true);
+    _drivers[i]->pwm_autograd(true);
     _drivers[i]->en_spreadCycle(false); // StealthChop enabled (required for StallGuard4)
     // Dynamic TCOOLTHRS: StallGuard is active ONLY above 4.0 mm/s (TSTEP <= tcoolthrs).
     // Below 4.0 mm/s and at standstill (TSTEP > tcoolthrs), the TMC2209 automatically disables
@@ -617,46 +620,7 @@ void MotionController::startMoveRoutine(float targetMm) {
 void MotionController::processMovement() {
     unsigned long now = millis();
 
-    // StallGuard collision detection during normal travel
-    bool isMasked = (now - _phaseStartTime < MOVE_STALL_MASK_MS);
-
-    if (!isMasked) {
-        for (int i = 0; i < 4; i++) {
-            if (_steppers[i] && _steppers[i]->isRunning() && digitalRead(_axes[i].diagPin) == HIGH) {
-                _diagFilterCount[i]++;
-                if (_diagFilterCount[i] >= DIAG_DEBOUNCE_CYCLES) {
-                    // COLLISION DETECTED!
-                    Serial.printf("[MotionController] COLLISION DETECTED on Axis %s (DIAG HIGH for %d ms)! Emergency stop!\n",
-                                  getAxisName(i), DIAG_DEBOUNCE_CYCLES);
-
-                    // Stop all axes immediately
-                    for (int j = 0; j < 4; j++) {
-                        if (_steppers[j]) {
-                            _steppers[j]->forceStopAndNewPosition(_steppers[j]->getCurrentPosition());
-                        }
-                    }
-
-                    if (xSemaphoreTake(_telemetryMutex, portMAX_DELAY) == pdTRUE) {
-                        _homed = false; // Require re-homing after collision
-                        _currentPositionMm = stepsToMm(_steppers[0]->getCurrentPosition(), 0);
-                        _targetPositionMm = _currentPositionMm;
-                        _activePreset = "";
-                        _state = STATE_ERROR;
-                        _errorString = String("STALL_COLLISION_DETECTED: Axis ") + getAxisName(i);
-                        xSemaphoreGive(_telemetryMutex);
-                    }
-
-                    if (_disableOnStandstill) {
-                        enableDrivers(false);
-                    }
-                    return;
-                }
-            } else {
-                _diagFilterCount[i] = 0;
-            }
-        }
-    }
-
+    // Normal travel: StallGuard collision check removed to prevent false positives (Marlin/Klipper behavior: SG only on homing).
     // Allow motion to initiate before checking completion
     if (now - _phaseStartTime < 50) return;
 

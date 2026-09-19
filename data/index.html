@@ -1489,9 +1489,12 @@
                     <div class="form-group" style="margin-bottom:8px;">
                         <label>Microsteps</label>
                         <select id="st_ms_${idx}">
+                            <option value="8" ${st.microsteps == 8 ? 'selected' : ''}>8</option>
                             <option value="16" ${st.microsteps == 16 ? 'selected' : ''}>16</option>
                             <option value="32" ${st.microsteps == 32 ? 'selected' : ''}>32</option>
                             <option value="64" ${st.microsteps == 64 ? 'selected' : ''}>64</option>
+                            <option value="128" ${st.microsteps == 128 ? 'selected' : ''}>128</option>
+                            <option value="256" ${st.microsteps == 256 ? 'selected' : ''}>256</option>
                         </select>
                     </div>
                     <label class="switch-row">
