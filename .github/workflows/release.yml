@@ -17,17 +17,16 @@ jobs:
     runs-on: ubuntu-latest
     env:
       PLATFORMIO_BUILD_FLAGS: "-DFIRMWARE_VERSION='\"${{ github.ref_name }}\"'"
-      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         fetch-depth: 0
 
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v7
       with:
-        python-version: '3.9'
+        python-version: '3.12'
 
     - name: Install PlatformIO
       run: pip install -U platformio
@@ -46,19 +45,19 @@ jobs:
       run: pio pkg exec -p "tool-esptoolpy" -- esptool.py --chip esp32 merge_bin -o .pio/build/esp32dev/complete-firmware.bin 0x1000 .pio/build/esp32dev/bootloader.bin 0x8000 .pio/build/esp32dev/partitions.bin 0x10000 .pio/build/esp32dev/firmware.bin 0x150000 .pio/build/esp32dev/firmware.bin 0x290000 .pio/build/esp32dev/littlefs.bin
 
     - name: Upload firmware binary
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: firmware
         path: .pio/build/esp32dev/firmware.bin
 
     - name: Upload filesystem image
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: littlefs
         path: .pio/build/esp32dev/littlefs.bin
 
     - name: Upload complete firmware binary
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: complete-firmware
         path: .pio/build/esp32dev/complete-firmware.bin
@@ -69,20 +68,18 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    env:
-      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
     steps:
       - name: Download firmware artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: firmware
       - name: Download filesystem artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: littlefs
       - name: Download complete firmware artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: complete-firmware
       - name: Rename binaries for release
@@ -92,7 +89,7 @@ jobs:
           mv complete-firmware.bin complete-firmware-${{ github.ref_name }}.bin
 
       - name: Create Release and Upload Assets
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             firmware-${{ github.ref_name }}.bin
