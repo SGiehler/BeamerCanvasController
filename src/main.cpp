@@ -1,22 +1,29 @@
 #include <Arduino.h>
+#include <esp_task_wdt.h>
 #include "ConfigManager.h"
 #include "MotionController.h"
 #include "NetworkManager.h"
 #include "MqttManager.h"
+
+static constexpr uint32_t NETWORK_TASK_WDT_TIMEOUT_S = 30;
 
 QueueHandle_t commandQueue = nullptr;
 TaskHandle_t networkTaskHandle = nullptr;
 
 static void networkTask(void* pvParameters) {
     Serial.println("[MAIN] NetworkTask started and pinned to Core 0");
+    esp_task_wdt_add(NULL);
     while (true) {
-        // Network, WebSockets, REST API, ElegantOTA
+        // Network, Wi-Fi Watchdog, WebSockets, REST API, Native OTA
         networkManager.loop();
 
         // MQTT Pub/Sub & HA Auto-Discovery
         mqttManager.loop();
 
-        // Small yield to feed the Core 0 watchdog and preserve CPU cycles
+        // Feed hardware Task Watchdog for NetworkTask
+        esp_task_wdt_reset();
+
+        // Small yield to feed the Core 0 idle watchdog and preserve CPU cycles
         vTaskDelay(pdMS_TO_TICKS(2));
     }
 }
@@ -27,6 +34,9 @@ void setup() {
     Serial.println("\n==============================================");
     Serial.println("  BeamerShutter v2 - ESP32 4-Axis Controller  ");
     Serial.println("==============================================");
+
+    // Configure 30s hardware Task Watchdog (recovers automatically if lwIP/TLS/Wi-Fi stalls Core 0)
+    esp_task_wdt_init(NETWORK_TASK_WDT_TIMEOUT_S, true);
 
     // Create FreeRTOS inter-core command queue
     commandQueue = xQueueCreate(16, sizeof(MotionCommand));
@@ -67,9 +77,17 @@ void loop() {
         line.trim();
         if (line == "?" || line.equalsIgnoreCase("status") || line.length() == 0) {
             MotionTelemetry t = motion.getTelemetry();
-            Serial.printf("[STATUS] State: %s | Pos: %.1f mm | Homed: %s | FreeHeap: %u | WS: %u | IP: %s\n",
+            Serial.printf("[STATUS] State: %s | Pos: %.1f mm | Homed: %s | Heap: %u (min %u, maxBlk %u) | WS: %u | IP: %s | RSSI: %d | WiFiDisc: %u (last %u) | WiFiReconn: %u | MQTT: %s (reconn %u) | Reset: %s\n",
                           t.stateString.c_str(), t.currentPosition, t.homed ? "YES" : "NO",
-                          ESP.getFreeHeap(), (unsigned)networkManager.getWsClientCount(), networkManager.getIpAddress().c_str());
+                          ESP.getFreeHeap(), ESP.getMinFreeHeap(), ESP.getMaxAllocHeap(),
+                          (unsigned)networkManager.getWsClientCount(), networkManager.getIpAddress().c_str(),
+                          networkManager.isWifiConnected() ? WiFi.RSSI() : 0,
+                          (unsigned)networkManager.getWifiDisconnectCount(),
+                          (unsigned)networkManager.getLastDisconnectReason(),
+                          (unsigned)networkManager.getWifiReconnectCount(),
+                          mqttManager.isConnected() ? "UP" : "DOWN",
+                          (unsigned)mqttManager.getReconnectCount(),
+                          networkManager.getResetReasonString());
         } else if (line.equalsIgnoreCase("restart")) {
             ESP.restart();
         } else if (line.equalsIgnoreCase("stop")) {

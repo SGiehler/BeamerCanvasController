@@ -166,11 +166,10 @@ Das System treibt über 4 unabhängige TMC2209-Schrittmotortreiber (im UART-Modu
   - **Keine blockierenden UART-Reads während der Fahrt**: `SG_RESULT()` wird nicht sequentiell im Fahr-Loop abgefragt, um die 24 ms "Blindzeit" vollständig zu eliminieren. `SG_RESULT()` wird nur in `STATE_IDLE` für Standstill-Diagnose ausgelesen.
   - **Homing-Sicherheitsüberwachung**: Sowohl Homing-Fahrt als auch Homing-Backoff (5s Safety-Timeout) sind gegen unendliches Blockieren abgesichert.
 - **Core 0 (Netzwerk & System)**:
-  - Läuft in einer dedizierten `NetworkTask` (Core 0, Priorität 1).
-  - WiFi Management (STA mit Fallback auf AP).
-  - AsyncWebServer & WebSocket-Server.
-  - PubSubClient MQTT-Client mit gecachter Konfiguration (keine Heap-Allokationen im 2ms Loop).
-  - Telemetrie-Abfragen im NetworkTask sind auf die tatsächlichen Sende-Intervalle (100 ms / 500 ms) gedrosselt, um Lock-Contention auf dem Telemetrie-Mutex zu Core 1 zu minimieren.
+  - Läuft in einer dedizierten `NetworkTask` (Core 0, Priorität 1), abgesichert durch den ESP32 Hardware Task Watchdog (`30 s`).
+  - Gehärtetes Wi-Fi Management (`WiFi.setSleep(false)`, `WiFi.persistent(false)`, Event-gesteuerter Reconnect-Watchdog mit exponentiellem Backoff, Hard-Radio-Reset, Zombie-WiFi-Erkennung, temporärem `WIFI_AP_STA`-Fallback und sicherem Idle-Selbstheilungs-Reboot nach 10 Minuten Netzausfall).
+  - AsyncWebServer (`CONFIG_ASYNC_TCP_RUNNING_CORE=0`) & WebSocket-Server (Telemetrie-Broadcast nur bei aktiven WS-Clients).
+  - PubSubClient MQTT-Client (30 s Keepalive, Event-gesteuertes Config-Reload, 4 Hz Status-Check ohne 500-Hz-Heap-Allokationen).
   - ConfigManager (NVS / Preferences).
 - **Thread-Safety**: Kommunikation zwischen Core 0 und Core 1 über FreeRTOS `QueueHandle_t commandQueue` und Mutex-geschützte Status-Telemetry.
 
@@ -237,9 +236,13 @@ Das System treibt über 4 unabhängige TMC2209-Schrittmotortreiber (im UART-Modu
   - Live-Upload-Fortschrittsbalken mit Prozentanzeige via `XMLHttpRequest.upload.onprogress`.
   - Nativ über ESP32 `<Update.h>` implementiert (`U_FLASH` für Firmware, `U_SPIFFS` für LittleFS) – vollständiger Verzicht auf externe Drittanbieter-Bibliotheken (kein ElegantOTA), spart Flash-Speicher und RAM.
   - Automatischer Reboot nach erfolgreichem Update und Weiterleitung zur Hauptseite `/`.
-- **WLAN-Management & Auto-Reboot**:
+- **WLAN-Management, Watchdog & Auto-Reboot**:
   - Konfigurierbar im WebUI-Tab "WiFi" (SSID, Passwort, AP-Passwort).
-  - Beim Speichern geänderter Zugangsdaten (`/api/config`) quittiert die WebUI die Änderung und der Controller führt nach 1,5 Sekunden automatisch einen kontrollierten Neustart durch, um sich nahtlos im Heimnetzwerk einzubuchen (Fallback auf SoftAP nach 10 Sekunden Timeout).
+  - Wi-Fi Modem Sleep ist deaktiviert (`WiFi.setSleep(false)`), um Dauerbetrieb-Abbrüche an modernen APs zu vermeiden.
+  - Beim Speichern geänderter Zugangsdaten (`/api/config`) quittiert die WebUI die Änderung und der Controller führt nach 1,5 Sekunden automatisch einen kontrollierten Neustart durch.
+  - Scheitert der WLAN-Verbindungsaufbau beim Boot nach 15 Sekunden, startet ein temporärer `WIFI_AP_STA`-Setup-AP, während der STA-Reconnect im Hintergrund weiterläuft (sobald STA verbunden ist, schaltet der temporäre AP automatisch ab).
+  - Im laufenden Betrieb erkennt der Wi-Fi-Watchdog sowohl echte Disconnects / DHCP-IP-Verluste als auch „Zombie-WLAN“ (STA meldet verbunden, aber MQTT > 2 Min. ohne HTTP/WS-Aktivität unerreichbar), führt gestaffelte Reconnects inklusive Hard-Radio-Reset (`WIFI_OFF` → `WIFI_STA`) durch und startet nach 10 Minuten durchgehendem Netzausfall im `STATE_IDLE` kontrolliert neu.
+  - `checkDoubleReset()` wertet ausschließlich echte Hardware-/Power-On-Resets aus (`ESP_RST_POWERON` / `ESP_RST_EXT`), sodass Brownouts oder Watchdog-Neustarts niemals versehentlich den Recovery-AP auslösen.
 - **Factory Reset**: Sicheres Zurücksetzen aller Einstellungen auf Werkswerte.
 
 ---

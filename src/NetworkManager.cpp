@@ -12,6 +12,11 @@
 RTC_DATA_ATTR uint32_t rtcMagic = 0;
 RTC_DATA_ATTR uint32_t rtcResetCount = 0;
 
+static constexpr unsigned long WIFI_BOOT_CONNECT_TIMEOUT_MS = 15000UL;
+static constexpr unsigned long WIFI_WATCHDOG_REBOOT_MS = 600000UL;      // 10 min continuous Wi-Fi outage while idle
+static constexpr unsigned long WIFI_ZOMBIE_MQTT_OFFLINE_MS = 120000UL;  // 2 min MQTT unreachable with no HTTP/WS traffic
+static constexpr unsigned long WIFI_ZOMBIE_COOLDOWN_MS = 180000UL;      // Min 3 min between zombie Wi-Fi reconnects
+
 NetworkManager networkManager;
 
 NetworkManager::NetworkManager() :
@@ -20,15 +25,63 @@ NetworkManager::NetworkManager() :
     _commandQueue(nullptr),
     _isApMode(false),
     _forceApMode(false),
+    _tempFallbackApActive(false),
     _wasMoving(false),
     _lastBroadcast(0),
+    _lastWsCleanup(0),
     _bootTime(0),
     _resetMarkerCleared(false),
     _shouldRestart(false),
-    _restartTime(0)
+    _restartTime(0),
+    _resetReason(ESP_RST_UNKNOWN),
+    _netConfigDirty(false),
+    _wifiGotIp(false),
+    _justConnected(false),
+    _justDisconnected(false),
+    _justLostIp(false),
+    _mdnsRestartNeeded(false),
+    _stopTempApNeeded(false),
+    _lastDisconnectReason(0),
+    _wifiDisconnectCount(0),
+    _wifiLostIpCount(0),
+    _wifiDisconnectStartMs(0),
+    _wifiReconnectCount(0),
+    _consecutiveReconnectFails(0),
+    _lastReconnectAttemptMs(0),
+    _lastHttpActivityMs(0),
+    _lastZombieRecoveryMs(0)
 {}
 
+const char* NetworkManager::getResetReasonString() const {
+    switch (_resetReason) {
+        case ESP_RST_POWERON:   return "POWERON";
+        case ESP_RST_EXT:       return "EXT";
+        case ESP_RST_SW:        return "SW";
+        case ESP_RST_PANIC:     return "PANIC";
+        case ESP_RST_INT_WDT:   return "INT_WDT";
+        case ESP_RST_TASK_WDT:  return "TASK_WDT";
+        case ESP_RST_WDT:       return "WDT";
+        case ESP_RST_DEEPSLEEP: return "DEEPSLEEP";
+        case ESP_RST_BROWNOUT:  return "BROWNOUT";
+        case ESP_RST_SDIO:      return "SDIO";
+        default:                return "UNKNOWN";
+    }
+}
+
 void NetworkManager::checkDoubleReset() {
+    _resetReason = esp_reset_reason();
+    Serial.printf("[NetworkManager] Boot reset reason: %s (%d)\n", getResetReasonString(), (int)_resetReason);
+
+    // Only count intentional hardware resets / power-cycles. Never let brownouts,
+    // watchdog reboots, panics, or software restarts trap the controller in Recovery AP.
+    bool isManualHardwareReset = (_resetReason == ESP_RST_POWERON || _resetReason == ESP_RST_EXT);
+    if (!isManualHardwareReset) {
+        rtcMagic = 0;
+        rtcResetCount = 0;
+        _resetMarkerCleared = true;
+        return;
+    }
+
     if (rtcMagic == RTC_DOUBLE_RESET_MAGIC) {
         rtcResetCount++;
         if (rtcResetCount >= 2) {
@@ -45,9 +98,68 @@ void NetworkManager::checkDoubleReset() {
     }
 }
 
+void NetworkManager::loadCachedNetworkConfig() {
+    DeviceConfig cfg = configManager.getConfig();
+    _deviceName = cfg.deviceName.length() > 0 ? cfg.deviceName : "BeamerShutter";
+    _wifiSsid = cfg.wifiSsid;
+    _wifiPassword = cfg.wifiPassword;
+    _apPassword = cfg.apPassword.length() >= 8 ? cfg.apPassword : "t3trEfqRfGC";
+}
+
+void NetworkManager::onWiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
+    unsigned long now = millis();
+    if (now == 0) now = 1;
+
+    switch (event) {
+        case ARDUINO_EVENT_WIFI_STA_GOT_IP:
+            _wifiGotIp = true;
+            _justConnected = true;
+            _mdnsRestartNeeded = true;
+            _wifiDisconnectStartMs = 0;
+            _consecutiveReconnectFails = 0;
+            if (_tempFallbackApActive) {
+                _stopTempApNeeded = true;
+            }
+            break;
+
+        case ARDUINO_EVENT_WIFI_STA_DISCONNECTED:
+            _wifiGotIp = false;
+            _lastDisconnectReason = info.wifi_sta_disconnected.reason;
+            _wifiDisconnectCount++;
+            _justDisconnected = true;
+            if (_wifiDisconnectStartMs == 0) {
+                _wifiDisconnectStartMs = now;
+            }
+            break;
+
+        case ARDUINO_EVENT_WIFI_STA_LOST_IP:
+            _wifiGotIp = false;
+            _wifiLostIpCount++;
+            _justLostIp = true;
+            if (_wifiDisconnectStartMs == 0) {
+                _wifiDisconnectStartMs = now;
+            }
+            break;
+
+        default:
+            break;
+    }
+}
+
+void NetworkManager::startMdns() {
+    MDNS.end();
+    if (MDNS.begin("beamershutter")) {
+        MDNS.addService("http", "tcp", 80);
+        Serial.println("[NetworkManager] mDNS responder active: http://beamershutter.local");
+    } else {
+        Serial.println("[NetworkManager] WARNING: mDNS responder failed to start.");
+    }
+}
+
 void NetworkManager::begin(QueueHandle_t cmdQueue) {
     _commandQueue = cmdQueue;
     _bootTime = millis();
+    _lastHttpActivityMs = _bootTime;
 
     // Check for double-reset AP recovery without blocking boot
     checkDoubleReset();
@@ -58,6 +170,17 @@ void NetworkManager::begin(QueueHandle_t cmdQueue) {
     } else {
         Serial.println("[NetworkManager] LittleFS Mounted successfully.");
     }
+
+    // Cache network credentials once
+    loadCachedNetworkConfig();
+
+    // Register Wi-Fi event handler & configure hardened radio defaults
+    WiFi.persistent(false);
+    WiFi.setAutoReconnect(false); // Managed deterministically by handleWiFiWatchdog()
+    WiFi.setSleep(false);         // Disable WIFI_PS_MIN_MODEM for 24/7 mains-powered stability
+    WiFi.onEvent([this](WiFiEvent_t event, WiFiEventInfo_t info) {
+        this->onWiFiEvent(event, info);
+    });
 
     // Connect to WiFi or initialize AP
     connectWiFi();
@@ -72,59 +195,80 @@ void NetworkManager::begin(QueueHandle_t cmdQueue) {
 }
 
 void NetworkManager::connectWiFi() {
-    DeviceConfig cfg = configManager.getConfig();
-
     if (_forceApMode) {
         Serial.println("[NetworkManager] Starting forced recovery AP...");
         WiFi.mode(WIFI_AP);
-        String pass = cfg.apPassword.length() >= 8 ? cfg.apPassword : "t3trEfqRfGC";
-        WiFi.softAP("BeamerShutter-Recovery", pass.c_str());
+        WiFi.softAP("BeamerShutter-Recovery", _apPassword.c_str());
         _isApMode = true;
+        _tempFallbackApActive = false;
         Serial.print("[NetworkManager] Recovery AP IP: ");
         Serial.println(WiFi.softAPIP());
         return;
     }
 
-    if (cfg.wifiSsid.length() > 0) {
-        Serial.printf("[NetworkManager] Connecting to WiFi SSID: %s\n", cfg.wifiSsid.c_str());
+    if (_wifiSsid.length() > 0) {
+        Serial.printf("[NetworkManager] Connecting to WiFi SSID: %s\n", _wifiSsid.c_str());
         WiFi.mode(WIFI_STA);
-        WiFi.setHostname(cfg.deviceName.c_str());
-        WiFi.begin(cfg.wifiSsid.c_str(), cfg.wifiPassword.c_str());
+        WiFi.setSleep(false);
+        WiFi.setHostname(_deviceName.c_str());
+        WiFi.begin(_wifiSsid.c_str(), _wifiPassword.c_str());
 
         unsigned long startAttempt = millis();
-        while (WiFi.status() != WL_CONNECTED && millis() - startAttempt < 10000) {
+        while (!isWifiConnected() && (millis() - startAttempt < WIFI_BOOT_CONNECT_TIMEOUT_MS)) {
             delay(250);
             Serial.print(".");
+            // Clear double-reset RTC marker after 4s even while still waiting for Wi-Fi
+            if (!_resetMarkerCleared && (millis() - _bootTime > 4000UL)) {
+                rtcMagic = 0;
+                rtcResetCount = 0;
+                _resetMarkerCleared = true;
+            }
         }
         Serial.println();
 
-        if (WiFi.status() == WL_CONNECTED) {
+        if (isWifiConnected()) {
             _isApMode = false;
-            Serial.print("[NetworkManager] WiFi connected! Local IP: ");
-            Serial.println(WiFi.localIP());
-
-            if (MDNS.begin("beamershutter")) {
-                MDNS.addService("http", "tcp", 80);
-                Serial.println("[NetworkManager] mDNS responder started: http://beamershutter.local");
-            }
+            _tempFallbackApActive = false;
+            _justConnected = false;
+            _mdnsRestartNeeded = false;
+            WiFi.setSleep(false);
+            Serial.printf("[NetworkManager] WiFi connected! IP: %s | RSSI: %d dBm | Ch: %d | BSSID: %s\n",
+                          WiFi.localIP().toString().c_str(), WiFi.RSSI(), WiFi.channel(), WiFi.BSSIDstr().c_str());
+            startMdns();
             return;
         } else {
-            Serial.println("[NetworkManager] WiFi connection timeout. Falling back to AP mode.");
+            Serial.println("[NetworkManager] Boot WiFi timeout — starting temporary Setup AP (WIFI_AP_STA) while retrying STA in background.");
+            WiFi.mode(WIFI_AP_STA);
+            String apName = _deviceName + "-Setup";
+            WiFi.softAP(apName.c_str(), _apPassword.c_str());
+            WiFi.setHostname(_deviceName.c_str());
+            _isApMode = true;
+            _tempFallbackApActive = true;
+            unsigned long now = millis();
+            _wifiDisconnectStartMs = now ? now : 1;
+            _lastReconnectAttemptMs = now;
+            Serial.printf("[NetworkManager] Temporary SoftAP '%s' started. IP: %s\n",
+                          apName.c_str(), WiFi.softAPIP().toString().c_str());
+            return;
         }
     }
 
-    // Fallback to SoftAP
+    // No SSID configured: pure SoftAP setup mode
     WiFi.mode(WIFI_AP);
-    String apName = cfg.deviceName + "-Setup";
-    String pass = cfg.apPassword.length() >= 8 ? cfg.apPassword : "t3trEfqRfGC";
-    WiFi.softAP(apName.c_str(), pass.c_str());
+    String apName = _deviceName + "-Setup";
+    WiFi.softAP(apName.c_str(), _apPassword.c_str());
     _isApMode = true;
-    Serial.printf("[NetworkManager] SoftAP '%s' started. IP: ", apName.c_str());
+    _tempFallbackApActive = false;
+    Serial.printf("[NetworkManager] SoftAP '%s' started (no SSID configured). IP: ", apName.c_str());
     Serial.println(WiFi.softAPIP());
 }
 
+bool NetworkManager::isWifiConnected() const {
+    return _wifiGotIp && (WiFi.status() == WL_CONNECTED) && (WiFi.localIP()[0] != 0);
+}
+
 String NetworkManager::getIpAddress() const {
-    if (_isApMode) {
+    if (_isApMode && !isWifiConnected()) {
         return WiFi.softAPIP().toString();
     }
     return WiFi.localIP().toString();
@@ -140,6 +284,7 @@ void NetworkManager::setupWebSocket() {
 void NetworkManager::onWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client, AwsEventType type, void *arg, uint8_t *data, size_t len) {
     switch (type) {
         case WS_EVT_CONNECT:
+            _lastHttpActivityMs = millis();
             client->setCloseClientOnQueueFull(false);
             _ws.cleanupClients(2);
             Serial.printf("[WS] Client #%u connected from %s\n", client->id(), client->remoteIP().toString().c_str());
@@ -150,6 +295,7 @@ void NetworkManager::onWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *cli
             Serial.printf("[WS] Client #%u disconnected\n", client->id());
             break;
         case WS_EVT_DATA:
+            _lastHttpActivityMs = millis();
             handleWsMessage(arg, data, len, client);
             break;
         case WS_EVT_PONG:
@@ -161,11 +307,8 @@ void NetworkManager::onWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *cli
 void NetworkManager::handleWsMessage(void *arg, uint8_t *data, size_t len, AsyncWebSocketClient *client) {
     AwsFrameInfo *info = (AwsFrameInfo*)arg;
     if (info->final && info->index == 0 && info->len == len && info->opcode == WS_TEXT) {
-        data[len] = 0;
-        String msg = (char*)data;
-
         JsonDocument doc;
-        DeserializationError err = deserializeJson(doc, msg);
+        DeserializationError err = deserializeJson(doc, reinterpret_cast<const char*>(data), len);
         if (err) return;
 
         if (doc["cmd"].is<const char*>()) {
@@ -224,7 +367,7 @@ void NetworkManager::broadcastTelemetry(const MotionTelemetry& t) {
         diagArr.add(t.diagStates[i]);
     }
 
-    doc["rssi"] = WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0;
+    doc["rssi"] = isWifiConnected() ? WiFi.RSSI() : 0;
     doc["ip"] = getIpAddress();
 
     String json;
@@ -234,7 +377,8 @@ void NetworkManager::broadcastTelemetry(const MotionTelemetry& t) {
 
 void NetworkManager::setupWebServer() {
     // Serve WebUI from LittleFS
-    _server.on("/", HTTP_GET, [](AsyncWebServerRequest *request) {
+    _server.on("/", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        _lastHttpActivityMs = millis();
         if (LittleFS.exists("/index.html")) {
             request->send(LittleFS, "/index.html", "text/html");
         } else {
@@ -297,9 +441,11 @@ void NetworkManager::setupWebServer() {
 
     // API Status
     _server.on("/api/status", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        _lastHttpActivityMs = millis();
         MotionTelemetry t = motion.getTelemetry();
         JsonDocument doc;
 
+        bool wifiOk = isWifiConnected();
         doc["firmware_version"] = FIRMWARE_VERSION;
         doc["position"] = t.currentPosition;
         doc["target"] = t.targetPosition;
@@ -309,7 +455,20 @@ void NetworkManager::setupWebServer() {
         doc["preset"] = t.activePreset;
         doc["error"] = t.errorString;
         doc["uptime_sec"] = millis() / 1000;
-        doc["wifi_rssi"] = (WiFi.status() == WL_CONNECTED) ? WiFi.RSSI() : 0;
+        doc["wifi_rssi"] = wifiOk ? WiFi.RSSI() : 0;
+        doc["wifi_channel"] = wifiOk ? WiFi.channel() : 0;
+        doc["wifi_bssid"] = wifiOk ? WiFi.BSSIDstr() : "";
+        doc["wifi_disconnects"] = (uint32_t)_wifiDisconnectCount;
+        doc["wifi_reconnects"] = _wifiReconnectCount;
+        doc["wifi_lost_ip"] = (uint32_t)_wifiLostIpCount;
+        doc["last_wifi_reason"] = (uint8_t)_lastDisconnectReason;
+        doc["last_wifi_reason_str"] = _lastDisconnectReason ? WiFi.disconnectReasonName((wifi_err_reason_t)_lastDisconnectReason) : "NONE";
+        doc["reset_reason"] = getResetReasonString();
+        doc["free_heap"] = ESP.getFreeHeap();
+        doc["min_free_heap"] = ESP.getMinFreeHeap();
+        doc["max_alloc_heap"] = ESP.getMaxAllocHeap();
+        doc["mqtt_connected"] = mqttManager.isConnected();
+        doc["mqtt_reconnects"] = mqttManager.getReconnectCount();
         doc["ip"] = getIpAddress();
         doc["ap_mode"] = _isApMode;
         doc["forced_ap"] = _forceApMode;
@@ -336,6 +495,7 @@ void NetworkManager::setupWebServer() {
 
     // API Home
     _server.on("/api/home", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        _lastHttpActivityMs = millis();
         MotionCommand cmd = {CMD_HOME, 0.0f, ""};
         if (_commandQueue) xQueueSend(_commandQueue, &cmd, 0);
         request->send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Homing initiated\"}");
@@ -343,6 +503,7 @@ void NetworkManager::setupWebServer() {
 
     // API Stop
     _server.on("/api/stop", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        _lastHttpActivityMs = millis();
         MotionCommand cmd = {CMD_STOP, 0.0f, ""};
         if (_commandQueue) xQueueSend(_commandQueue, &cmd, 0);
         request->send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Motion stopped\"}");
@@ -350,6 +511,7 @@ void NetworkManager::setupWebServer() {
 
     // API Move (via Query, Form, or JSON)
     _server.on("/api/move", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        _lastHttpActivityMs = millis();
         MotionCommand cmd = {CMD_NONE, 0.0f, ""};
         if (request->hasParam("pos", true)) {
             cmd.type = CMD_MOVE_POS;
@@ -458,8 +620,10 @@ void NetworkManager::setupWebServer() {
             if (_commandQueue) xQueueSend(_commandQueue, &cmd, 0);
             mqttManager.reloadConfig();
 
-            bool wifiChanged = (configManager.getConfig().wifiSsid != oldSsid) || 
+            bool wifiChanged = (configManager.getConfig().wifiSsid != oldSsid) ||
                                (configManager.getConfig().wifiPassword != oldPass);
+            _netConfigDirty = true;
+            _lastHttpActivityMs = millis();
 
             if (wifiChanged) {
                 request->send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Configuration saved. WiFi settings changed - restarting controller...\",\"restart\":true}");
@@ -502,6 +666,7 @@ void NetworkManager::setupWebServer() {
             String name = request->getParam("name", true)->value();
             float pos = request->getParam("pos", true)->value().toFloat();
             if (configManager.addOrUpdatePreset(name, pos)) {
+                mqttManager.reloadConfig();
                 request->send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Preset saved\"}");
                 return;
             }
@@ -514,6 +679,7 @@ void NetworkManager::setupWebServer() {
         if (request->hasParam("name", true)) {
             String name = request->getParam("name", true)->value();
             if (configManager.deletePreset(name)) {
+                mqttManager.reloadConfig();
                 request->send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Preset deleted\"}");
                 return;
             }
@@ -537,31 +703,179 @@ void NetworkManager::setupWebServer() {
     });
 }
 
+void NetworkManager::handleWiFiWatchdog() {
+    unsigned long now = millis();
+
+    // 1. Handle asynchronous Wi-Fi event flags safely in NetworkTask context
+    if (_justDisconnected) {
+        _justDisconnected = false;
+        uint8_t reason = _lastDisconnectReason;
+        Serial.printf("[NetworkManager] WiFi disconnected (reason %u: %s | total: %u)\n",
+                      reason, WiFi.disconnectReasonName((wifi_err_reason_t)reason), (unsigned)_wifiDisconnectCount);
+    }
+
+    if (_justLostIp) {
+        _justLostIp = false;
+        Serial.printf("[NetworkManager] WiFi lost IP / DHCP lease (total: %u)\n", (unsigned)_wifiLostIpCount);
+    }
+
+    if (_stopTempApNeeded) {
+        _stopTempApNeeded = false;
+        WiFi.softAPdisconnect(true);
+        WiFi.mode(WIFI_STA);
+        WiFi.setSleep(false);
+        _isApMode = false;
+        _tempFallbackApActive = false;
+        Serial.println("[NetworkManager] STA connected — stopped temporary Setup SoftAP and disabled WiFi sleep.");
+    }
+
+    if (_justConnected) {
+        _justConnected = false;
+        if (!_tempFallbackApActive) {
+            WiFi.setSleep(false);
+        }
+        Serial.printf("[NetworkManager] WiFi connected! IP: %s | RSSI: %d dBm | Ch: %d | BSSID: %s\n",
+                      WiFi.localIP().toString().c_str(), WiFi.RSSI(), WiFi.channel(), WiFi.BSSIDstr().c_str());
+    }
+
+    if (_mdnsRestartNeeded && isWifiConnected()) {
+        _mdnsRestartNeeded = false;
+        startMdns();
+    }
+
+    // 2. Skip STA watchdog in intentional Recovery/Unconfigured AP mode or during active OTA
+    if (_forceApMode || _wifiSsid.length() == 0 || Update.isRunning()) {
+        return;
+    }
+
+    // 3. Monitor STA connectivity and recover deterministically
+    if (!isWifiConnected()) {
+        if (_wifiDisconnectStartMs == 0) {
+            _wifiDisconnectStartMs = now ? now : 1;
+        }
+        unsigned long offlineMs = now - _wifiDisconnectStartMs;
+        bool hasApClients = _tempFallbackApActive && (WiFi.softAPgetStationNum() > 0);
+
+        unsigned long backoffMs = 5000UL;
+        if (hasApClients) {
+            backoffMs = 60000UL; // Avoid disrupting active SoftAP setup session
+        } else if (_consecutiveReconnectFails >= 3) {
+            backoffMs = 30000UL;
+        } else if (_consecutiveReconnectFails == 2) {
+            backoffMs = 15000UL;
+        } else if (_consecutiveReconnectFails == 1) {
+            backoffMs = 10000UL;
+        }
+
+        if (now - _lastReconnectAttemptMs >= backoffMs) {
+            _lastReconnectAttemptMs = now;
+            _consecutiveReconnectFails++;
+            _wifiReconnectCount++;
+
+            bool doHardRadioReset = (_consecutiveReconnectFails % 3 == 0) && !hasApClients;
+            if (doHardRadioReset) {
+                Serial.printf("[NetworkManager] Hard WiFi radio reset (attempt #%u, offline %lu s)...\n",
+                              (unsigned)_consecutiveReconnectFails, offlineMs / 1000UL);
+                WiFi.disconnect(false, false);
+                WiFi.mode(WIFI_OFF);
+                vTaskDelay(pdMS_TO_TICKS(250));
+                if (_tempFallbackApActive) {
+                    WiFi.mode(WIFI_AP_STA);
+                    String apName = _deviceName + "-Setup";
+                    WiFi.softAP(apName.c_str(), _apPassword.c_str());
+                } else {
+                    WiFi.mode(WIFI_STA);
+                    WiFi.setSleep(false);
+                }
+                WiFi.setHostname(_deviceName.c_str());
+                WiFi.begin(_wifiSsid.c_str(), _wifiPassword.c_str());
+            } else {
+                Serial.printf("[NetworkManager] WiFi reconnect attempt #%u (offline %lu s)...\n",
+                              (unsigned)_consecutiveReconnectFails, offlineMs / 1000UL);
+                WiFi.disconnect(false, false);
+                if (!_tempFallbackApActive) {
+                    WiFi.setSleep(false);
+                }
+                WiFi.setHostname(_deviceName.c_str());
+                WiFi.begin(_wifiSsid.c_str(), _wifiPassword.c_str());
+            }
+        }
+
+        // Last-resort safe self-healing reboot if Wi-Fi stays dead for >= 10 minutes while idle
+        if (offlineMs >= WIFI_WATCHDOG_REBOOT_MS &&
+            !motion.isMoving() &&
+            !hasApClients &&
+            _ws.count() == 0 &&
+            !_shouldRestart) {
+            Serial.printf("[NetworkManager] WiFi offline for %lu s while idle — triggering safe watchdog reboot.\n",
+                          offlineMs / 1000UL);
+            _shouldRestart = true;
+            _restartTime = now + 200UL;
+        }
+        return;
+    }
+
+    // 4. Zombie-WiFi check: STA reports connected, but MQTT has been unreachable >2 min
+    //    with zero HTTP/WS traffic -> force a clean STA re-association (preserves homing state).
+    unsigned long mqttOfflineMs = mqttManager.getOfflineDurationMs();
+    if (mqttOfflineMs >= WIFI_ZOMBIE_MQTT_OFFLINE_MS &&
+        _ws.count() == 0 &&
+        (now - _lastHttpActivityMs >= WIFI_ZOMBIE_MQTT_OFFLINE_MS) &&
+        (now - _lastZombieRecoveryMs >= WIFI_ZOMBIE_COOLDOWN_MS)) {
+        Serial.printf("[NetworkManager] Zombie WiFi suspected (MQTT offline %lu s, no HTTP/WS traffic) — forcing STA reconnect.\n",
+                      mqttOfflineMs / 1000UL);
+        _lastZombieRecoveryMs = now;
+        _wifiGotIp = false;
+        _wifiDisconnectStartMs = now ? now : 1;
+        _lastReconnectAttemptMs = now;
+        _wifiReconnectCount++;
+        WiFi.disconnect(false, false);
+        WiFi.setSleep(false);
+        WiFi.setHostname(_deviceName.c_str());
+        WiFi.begin(_wifiSsid.c_str(), _wifiPassword.c_str());
+    }
+}
+
 void NetworkManager::loop() {
-    _ws.cleanupClients(2);
+    unsigned long now = millis();
+
+    // Reload cached network credentials safely in NetworkTask context
+    if (_netConfigDirty) {
+        _netConfigDirty = false;
+        loadCachedNetworkConfig();
+    }
 
     // Clear double-reset RTC marker after 4 seconds of stable uptime
-    if (!_resetMarkerCleared && millis() - _bootTime > 4000) {
+    if (!_resetMarkerCleared && (now - _bootTime > 4000UL)) {
         rtcMagic = 0;
         rtcResetCount = 0;
         _resetMarkerCleared = true;
     }
 
-    // Handle scheduled restarts
-    if (_shouldRestart && millis() >= _restartTime) {
+    // Handle scheduled restarts (rollover-safe)
+    if (_shouldRestart && (long)(now - _restartTime) >= 0) {
         Serial.println("[NetworkManager] Restarting now...");
         delay(100);
         ESP.restart();
     }
 
-    // Periodic telemetry WebSocket broadcast
-    unsigned long now = millis();
-    unsigned long interval = _wasMoving ? 100 : 500; // High rate during motion, lower rate during idle
+    // Active Wi-Fi watchdog & reconnect state machine
+    handleWiFiWatchdog();
 
-    if (now - _lastBroadcast >= interval) {
-        MotionTelemetry t = motion.getTelemetry();
-        _wasMoving = t.moving;
-        _lastBroadcast = now;
-        broadcastTelemetry(t);
+    // Throttle WebSocket client cleanup to 1 Hz (instead of 500 Hz)
+    if (now - _lastWsCleanup >= 1000UL) {
+        _lastWsCleanup = now;
+        _ws.cleanupClients(2);
+    }
+
+    // Periodic telemetry WebSocket broadcast ONLY when at least one WS client is connected
+    if (_ws.count() > 0) {
+        unsigned long interval = _wasMoving ? 100UL : 500UL;
+        if (now - _lastBroadcast >= interval) {
+            MotionTelemetry t = motion.getTelemetry();
+            _wasMoving = t.moving;
+            _lastBroadcast = now;
+            broadcastTelemetry(t);
+        }
     }
 }

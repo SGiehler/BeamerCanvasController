@@ -1,4 +1,5 @@
 #include "MqttManager.h"
+#include "NetworkManager.h"
 #include <ArduinoJson.h>
 
 #ifndef FIRMWARE_VERSION
@@ -10,9 +11,15 @@ MqttManager mqttManager;
 MqttManager::MqttManager() :
     _client(_wifiClient),
     _commandQueue(nullptr),
+    _configDirty(false),
     _lastReconnectAttempt(0),
+    _lastStatusCheck(0),
     _lastHeartbeat(0),
     _lastPublishTime(0),
+    _mqttOfflineSinceMs(0),
+    _reconnectCount(0),
+    _hasConnectedOnce(false),
+    _wasWifiConnected(false),
     _lastPublishedPosition(-999.0f),
     _lastPublishedHomed(false),
     _lastPublishedMoving(false),
@@ -24,8 +31,10 @@ MqttManager::MqttManager() :
 void MqttManager::begin(QueueHandle_t cmdQueue) {
     _commandQueue = cmdQueue;
     _cachedConfig = configManager.getConfig();
-    _lastConfigCheck = millis();
+    _configDirty = false;
     _client.setBufferSize(2048); // Ample buffer for Home Assistant discovery payloads
+    _client.setKeepAlive(30);    // 30s keepalive tolerates brief 2.4 GHz Wi-Fi jitter
+    _client.setSocketTimeout(2); // 2s socket timeout prevents hanging Core 0 on unreachable brokers
 
     _client.setCallback([this](char* topic, byte* payload, unsigned int length) {
         this->onMessage(topic, payload, length);
@@ -35,42 +44,106 @@ void MqttManager::begin(QueueHandle_t cmdQueue) {
 }
 
 void MqttManager::reloadConfig() {
-    _cachedConfig = configManager.getConfig();
-    _lastConfigCheck = millis();
+    // Thread-safe signal: actual ConfigManager read happens in MqttManager::loop() on Core 0
+    _configDirty = true;
 }
 
 bool MqttManager::isConnected() {
     return _client.connected();
 }
 
+unsigned long MqttManager::getOfflineDurationMs() const {
+    if (!_cachedConfig.mqttEnabled || _cachedConfig.mqttHost.length() == 0 || _mqttOfflineSinceMs == 0) {
+        return 0;
+    }
+    return millis() - _mqttOfflineSinceMs;
+}
+
 void MqttManager::loop() {
     unsigned long now = millis();
-    if (now - _lastConfigCheck >= 2000) {
-        _lastConfigCheck = now;
-        _cachedConfig = configManager.getConfig();
+
+    if (_configDirty) {
+        _configDirty = false;
+        DeviceConfig newCfg = configManager.getConfig();
+        bool connChanged = (newCfg.mqttEnabled != _cachedConfig.mqttEnabled) ||
+                           (newCfg.mqttUseTls != _cachedConfig.mqttUseTls) ||
+                           (newCfg.mqttHost != _cachedConfig.mqttHost) ||
+                           (newCfg.mqttPort != _cachedConfig.mqttPort) ||
+                           (newCfg.mqttUser != _cachedConfig.mqttUser) ||
+                           (newCfg.mqttPassword != _cachedConfig.mqttPassword) ||
+                           (newCfg.mqttClientId != _cachedConfig.mqttClientId) ||
+                           (newCfg.mqttTopic != _cachedConfig.mqttTopic);
+        bool discoveryChanged = (newCfg.haDiscovery != _cachedConfig.haDiscovery) ||
+                                (newCfg.deviceName != _cachedConfig.deviceName) ||
+                                (newCfg.maxTravelMm != _cachedConfig.maxTravelMm) ||
+                                (newCfg.presets.size() != _cachedConfig.presets.size());
+        _cachedConfig = newCfg;
+
+        if (connChanged) {
+            if (_client.connected()) {
+                _client.disconnect();
+            }
+            _wifiClient.stop();
+            _wifiClientSecure.stop();
+            _lastReconnectAttempt = 0;
+            _mqttOfflineSinceMs = 0;
+        } else if (discoveryChanged && _client.connected() && _cachedConfig.haDiscovery) {
+            publishDiscovery();
+        }
     }
 
     if (!_cachedConfig.mqttEnabled || _cachedConfig.mqttHost.length() == 0) {
+        if (_client.connected()) {
+            _client.disconnect();
+            _wifiClient.stop();
+            _wifiClientSecure.stop();
+        }
+        _mqttOfflineSinceMs = 0;
         return;
     }
 
-    if (WiFi.status() != WL_CONNECTED) {
+    if (!networkManager.isWifiConnected()) {
+        if (_wasWifiConnected || _client.connected()) {
+            _client.disconnect();
+            _wifiClient.stop();
+            _wifiClientSecure.stop();
+        }
+        _wasWifiConnected = false;
+        _mqttOfflineSinceMs = 0;
         return;
+    }
+
+    if (!_wasWifiConnected) {
+        _wasWifiConnected = true;
+        // Reconnect quickly (~1.5s) once Wi-Fi comes back instead of waiting a full 10s interval
+        _lastReconnectAttempt = (now > 8500UL) ? (now - 8500UL) : 0;
     }
 
     if (!_client.connected()) {
-        if (now - _lastReconnectAttempt > 10000) {
-            _lastReconnectAttempt = now;
+        if (_mqttOfflineSinceMs == 0) {
+            _mqttOfflineSinceMs = now ? now : 1;
+        }
+        if (_lastReconnectAttempt == 0 || (now - _lastReconnectAttempt >= 10000UL)) {
+            _lastReconnectAttempt = now ? now : 1;
             connect();
         }
     } else {
+        _mqttOfflineSinceMs = 0;
         _client.loop();
-        publishStatus(false);
+        // Throttle telemetry polling to 4 Hz (instead of 500 Hz) to eliminate mutex contention & heap churn
+        if (now - _lastStatusCheck >= 250UL) {
+            _lastStatusCheck = now;
+            publishStatus(false);
+        }
     }
 }
 
 void MqttManager::connect() {
     DeviceConfig& cfg = _cachedConfig;
+
+    // Ensure no stale half-open TCP/TLS sockets linger in lwIP
+    _wifiClient.stop();
+    _wifiClientSecure.stop();
 
     bool useTls = cfg.mqttUseTls || (cfg.mqttPort == 8883);
     if (useTls) {
@@ -80,6 +153,7 @@ void MqttManager::connect() {
         _client.setClient(_wifiClient);
     }
 
+    _client.setKeepAlive(30);
     _client.setSocketTimeout(2); // 2 second timeout to prevent hanging Core 0 on unreachable brokers
     _client.setServer(cfg.mqttHost.c_str(), cfg.mqttPort);
 
@@ -115,6 +189,11 @@ void MqttManager::connect() {
     }
 
     if (success) {
+        if (_hasConnectedOnce) {
+            _reconnectCount++;
+        }
+        _hasConnectedOnce = true;
+        _mqttOfflineSinceMs = 0;
         Serial.println("[MqttManager] MQTT connected successfully!");
 
         // Publish availability online
@@ -141,9 +220,10 @@ void MqttManager::connect() {
 }
 
 void MqttManager::onMessage(char* topic, byte* payload, unsigned int length) {
-    char message[length + 1];
-    memcpy(message, payload, length);
-    message[length] = '\0';
+    char message[257];
+    size_t copyLen = (length < sizeof(message) - 1) ? length : (sizeof(message) - 1);
+    memcpy(message, payload, copyLen);
+    message[copyLen] = '\0';
     String msg = String(message);
     msg.trim();
 

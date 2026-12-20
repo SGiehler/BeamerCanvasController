@@ -18,6 +18,8 @@ public:
 
     void publishStatus(bool force = false);
     bool isConnected();
+    unsigned long getOfflineDurationMs() const;
+    uint32_t getReconnectCount() const { return _reconnectCount; }
 
 private:
     void connect();
@@ -30,11 +32,16 @@ private:
     QueueHandle_t _commandQueue;
 
     DeviceConfig _cachedConfig;
-    unsigned long _lastConfigCheck;
+    volatile bool _configDirty;
 
     unsigned long _lastReconnectAttempt;
+    unsigned long _lastStatusCheck;
     unsigned long _lastHeartbeat;
     unsigned long _lastPublishTime;
+    unsigned long _mqttOfflineSinceMs;
+    uint32_t _reconnectCount;
+    bool _hasConnectedOnce;
+    bool _wasWifiConnected;
     float _lastPublishedPosition;
     bool _lastPublishedHomed;
     bool _lastPublishedMoving;
